@@ -66,4 +66,19 @@ typedef void(BOX_FUNC)(T_BOX *pbox);
 // =============================================================================
 #ifdef __cplusplus
 }
+
+/* The same integers at any address. A cast to a plain U32 * promises an even one,
+   and the PSP's processor stops the program when it is not. */
+#if defined(__GNUC__) || defined(__clang__)
+typedef U32 __attribute__((aligned(1), may_alias)) U32_ANY;
+typedef S32 __attribute__((aligned(1), may_alias)) S32_ANY;
+typedef U16 __attribute__((aligned(1), may_alias)) U16_ANY;
+typedef S16 __attribute__((aligned(1), may_alias)) S16_ANY;
+#else
+typedef U32 U32_ANY;
+typedef S32 S32_ANY;
+typedef U16 U16_ANY;
+typedef S16 S16_ANY;
+#endif
+
 #endif

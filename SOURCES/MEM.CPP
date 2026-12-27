@@ -56,7 +56,9 @@ T_MEM ListMem[] = {
 // buffer. Setting the floor here (pre-InitMainBuffer) lets InitBufferCube's
 // `ade_max` still grow it for interior cubes whose `intmem` is larger.
 void Mem_ConfigureScreenBuffers(U32 resX, U32 resY) {
-    const S32 pixels = (S32)resX * (S32)resY;
+    S32 pixels = (S32)resX * (S32)resY;
+    if (pixels < 640 * 480)
+        pixels = 640 * 480; /* a smaller screen keeps the 1997 scratch space */
     ListMem[MEM_PTR_ZBUFFER].Size = pixels * 2; // Z-buffer: 2 bytes per pixel
     /* Never smaller than 640x480 (RES_MIN_W/H): the holomap bump-allocates its
        globe, mapping and text resources out of ScreenAux (InitHoloMalloc)

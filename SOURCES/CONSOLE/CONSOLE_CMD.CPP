@@ -1811,6 +1811,15 @@ static void cmd_perftrace(int argc, const char *argv[]) {
             Console_Print("perftrace: dump failed (open '%s')", path);
         return;
     }
+    if (!strcmp(sub, "report")) {
+        if (argc < 4) {
+            Console_Print("perftrace: report needs a path and a label");
+            return;
+        }
+        if (Perftrace_Report(argv[2], argv[3]) != 0)
+            Console_Print("perftrace: report failed (open '%s')", argv[2]);
+        return;
+    }
     if (!strcmp(sub, "autodump")) {
         const char *path = (argc >= 3) ? argv[2] : "/tmp/perftrace.txt";
         Perftrace_SetAutoDumpPath(path);
@@ -1833,6 +1842,13 @@ static void cmd_perftrace(int argc, const char *argv[]) {
         return;
     }
     Console_Print("perftrace: unknown subcommand '%s'", sub);
+}
+
+static void cmd_endcine(int, const char *[]) {
+    FixeCinemaMode(FALSE);
+    CinemaMode = FALSE;
+    FlagCameraForcee = FALSE;
+    Console_Print("Cutscene state cleared.");
 }
 
 static void cmd_resolution(int argc, const char *argv[]) {
@@ -3136,6 +3152,8 @@ void Console_RegisterAll(void) {
                               "Num and Info fields, marking the one the hero is in. The pickup/trigger "
                               "boxes a walkthrough needs; invisible to --dump-state. Optional type filter.");
 
+    Console_RegisterCommandEx("endcine", cmd_endcine, "Leave the cutscene state a fresh start begins in", "(no args)",
+                              NULL);
     Console_RegisterCommandEx("perftrace", cmd_perftrace,
                               "Per-frame timing capture (ring buffer, no log spam)",
                               "perftrace [start | stop | reset | status | dump [path] | autodump [path] | "

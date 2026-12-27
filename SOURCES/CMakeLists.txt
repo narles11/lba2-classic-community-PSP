@@ -232,6 +232,9 @@ target_include_directories(${LBA2_EXECUTABLE_NAME} PRIVATE
 target_compile_definitions(${LBA2_EXECUTABLE_NAME} PRIVATE ONE_GAME_DIRECTORY LBA_GAME CDROM
         $<$<STREQUAL:${MVIDEO_BACKEND},null>:USE_MVIDEO_NULL>
         $<$<STREQUAL:${MVIDEO_BACKEND},smacker>:USE_MVIDEO_SMACKER>)
+if(PSP)
+    create_pbp_file(TARGET ${LBA2_EXECUTABLE_NAME} TITLE "LBA2 engine test" ICON_PATH NULL BACKGROUND_PATH NULL PREVIEW_PATH NULL MEMSIZE 1)
+endif()
 if(NINTENDO_SWITCH)
     include(${CMAKE_SOURCE_DIR}/cmake/switch-package.cmake)
 endif()

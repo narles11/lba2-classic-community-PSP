@@ -2,6 +2,9 @@
 
 #include <3D/CAMERA.H>
 #include <3D/PROJREC.H>
+#ifdef __PSP__
+#include <3D/X87REAL.H>
+#endif
 
 // -----------------------------------------------------------------------------
 #ifdef __cplusplus
@@ -34,6 +37,7 @@ S32 LongProjectPoint3DI(S32 x, S32 y, S32 z) {
 // n / d to the nearest integer, ties to even: what lrintl does to the float
 // path's quotient in round-to-nearest mode. d is never 0: the caller's clip
 // keeps it negative.
+#ifndef __PSP__
 static S32 DivRoundNearestEven(S64 n, S64 d) {
     S64 q = n / d;
     const S64 r = n % d;
@@ -44,6 +48,7 @@ static S32 DivRoundNearestEven(S64 n, S64 d) {
         q += ((n < 0) != (d < 0)) ? -1 : 1;
     return (S32)q;
 }
+#endif
 
 /*
  * lba2cc, not in 1997: LongProjectPoint3DI against an explicit camera, with
@@ -71,8 +76,16 @@ S32 LongProjectPointIRound(S32 x, S32 y, S32 z, S32 camXr, S32 camYr, S32 camZr)
     const S32 dx = (S32)(0u - ((U32)x - (U32)camXr));
     const S32 dy = (S32)((U32)y - (U32)camYr);
 
+#ifdef __PSP__
+    /* A 64-bit divide is a library call of several hundred cycles here. Terrain seams
+       stay closed: two cubes hand over the same integer point, and so get the same pixel. */
+    const float inverse = 1.0f / (float)dz;
+    Xp = X87Round((float)dx * (float)LFactorX * inverse) + XCentre;
+    Yp = X87Round((float)dy * (float)LFactorY * inverse) + YCentre;
+#else
     Xp = (S32)((U32)DivRoundNearestEven((S64)dx * LFactorX, dz) + (U32)XCentre);
     Yp = (S32)((U32)DivRoundNearestEven((S64)dy * LFactorY, dz) + (U32)YCentre);
+#endif
     Projrec_LongProjectPointI(x, y, z, camXr, camYr, camZr, 1, Xp, Yp);
     return 1;
 }

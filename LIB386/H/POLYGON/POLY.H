@@ -67,8 +67,9 @@ enum PolyType {
     (POLY_BIT_ENV_MAPPING | POLY_TEXTURE_INCRUST_DITHER)
 
 // -----------------------------------------------------------------------------
+/* PSP: packed but word-aligned, so its fields load in one instruction instead of byte by byte. */
 #pragma pack(push, 1)
-typedef struct {
+typedef struct __attribute__((aligned(4))) {
     S16 Pt_XE;    ///< Screen coordinate X
     S16 Pt_YE;    ///< Screen coordinate Y
     U16 Pt_MapU;  ///< texture coordinate U

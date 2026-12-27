@@ -93,7 +93,7 @@ void InitAcf(void) {
 
     GetMoviePath(PathAcf, ADELINE_MAX_PATH, VIDEO_HQR_NAME);
     if (!ExistsFileOrDir(PathAcf)) {
-#ifdef DEMO
+#if defined(DEMO) || defined(USE_MVIDEO_NULL)
         /* The demo install ships no video/ -- retail's bank alone is bigger
            than the whole demo. Run without cutscenes rather than refusing to
            boot; PlayAcf() below no-ops while PathAcf is empty. */

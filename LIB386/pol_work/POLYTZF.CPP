@@ -26,7 +26,7 @@ static S32 Fill_Next_ZBuf;
 
 /* Perspective inverse W — the ASM keeps it on the FPU stack; here it is a
  * POLY_REAL (POLYGON/POLYREAL.H). */
-static volatile POLY_REAL POLYTZF_PerspInvW;
+static POLY_REAL POLYTZF_PerspInvW;
 
 /* W queue for POLYTZF — ASM fills ascending on the hardware stack then
  * reads via pop (FIFO: first stored = first consumed).  We replicate this
@@ -54,12 +54,12 @@ static void POLYTZF_WStack_pop(void) {
 static U32 POLYTZF_WStack_size(void) { return POLYTZF_WStack.write_index - POLYTZF_WStack.read_index; }
 
 static S32 tzf_persp_eval(S32 val) {
-    volatile POLY_REAL product = (POLY_REAL)val * POLYTZF_PerspInvW;
+    POLY_REAL product = (POLY_REAL)val * POLYTZF_PerspInvW;
     return PolyFistp(product);
 }
 
 static S32 tzf_persp_eval_zbuf(S32 val) {
-    volatile POLY_REAL product = (POLY_REAL)val * POLYTZF_PerspInvW * 256.0f;
+    POLY_REAL product = (POLY_REAL)val * POLYTZF_PerspInvW * 256.0f;
     return PolyFistp(product);
 }
 

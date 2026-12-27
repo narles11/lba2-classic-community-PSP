@@ -14,7 +14,7 @@ void Clipping_ZFPU(STRUC_CLIPVERTEX *current, STRUC_CLIPVERTEX *last, STRUC_CLIP
 
     S32 currentZ = current->V_Z0;
     S32 lastZ = last->V_Z0;
-    volatile POLY_REAL factor = (POLY_REAL)(zclip - lastZ) / (POLY_REAL)(currentZ - lastZ);
+    POLY_REAL factor = (POLY_REAL)(zclip - lastZ) / (POLY_REAL)(currentZ - lastZ);
 
     U32 currentMapU = *(U32 *)&current->V_MapU;
     U32 lastMapU = *(U32 *)&last->V_MapU;
@@ -31,11 +31,11 @@ void Clipping_ZFPU(STRUC_CLIPVERTEX *current, STRUC_CLIPVERTEX *last, STRUC_CLIP
     S32 lastLight = last->V_Light & 0xFFFF;
     S32 diffLight = currentLight - lastLight;
 
-    volatile POLY_REAL interpX = (POLY_REAL)last->V_X0 + (POLY_REAL)(current->V_X0 - last->V_X0) * factor;
-    volatile POLY_REAL interpY = (POLY_REAL)last->V_Y0 + (POLY_REAL)(current->V_Y0 - last->V_Y0) * factor;
-    volatile POLY_REAL interpU = (POLY_REAL)lastU + (POLY_REAL)diffU * factor;
-    volatile POLY_REAL interpV = (POLY_REAL)lastV + (POLY_REAL)diffV * factor;
-    volatile POLY_REAL interpLight = (POLY_REAL)lastLight + (POLY_REAL)diffLight * factor;
+    POLY_REAL interpX = (POLY_REAL)last->V_X0 + (POLY_REAL)(current->V_X0 - last->V_X0) * factor;
+    POLY_REAL interpY = (POLY_REAL)last->V_Y0 + (POLY_REAL)(current->V_Y0 - last->V_Y0) * factor;
+    POLY_REAL interpU = (POLY_REAL)lastU + (POLY_REAL)diffU * factor;
+    POLY_REAL interpV = (POLY_REAL)lastV + (POLY_REAL)diffV * factor;
+    POLY_REAL interpLight = (POLY_REAL)lastLight + (POLY_REAL)diffLight * factor;
 
     dst->V_X0 = (S32)interpX;
     dst->V_Y0 = (S32)interpY;

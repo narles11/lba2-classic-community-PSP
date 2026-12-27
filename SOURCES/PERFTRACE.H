@@ -15,7 +15,8 @@ extern "C" {
 enum {
     PERFTRACE_PHASE_SCENE = 0,
     PERFTRACE_PHASE_PRESENT = 1,
-    PERFTRACE_PHASE_COUNT = 2
+    PERFTRACE_PHASE_WORLD = 2, /* the terrain or room, redrawn whole; none on a still camera */
+    PERFTRACE_PHASE_COUNT = 3
 };
 
 void Perftrace_Init(void);
@@ -53,6 +54,11 @@ void Perftrace_SetAutoDumpPath(const char *path);
    microseconds, number of presents), with no ring limit; the file is closed on exit. NULL or empty
    closes it. Returns 0 on success, -1 if the file cannot be opened. */
 int Perftrace_SetLogPath(const char *path);
+
+/* Append one block to path: the ring's frames split into those that redrew the
+   whole scene and those that drew only what moves, with a checksum of the last
+   picture. Returns 0, or -1 when the file cannot be written. */
+int Perftrace_Report(const char *path, const char *label);
 
 /* Short status line to a caller-provided sink (the console, typically).
    Avoids a Console_Print direct dependency. */

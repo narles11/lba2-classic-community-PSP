@@ -10,10 +10,15 @@
 #include "COMMON.H"   /* CUBE_INTERIEUR / CUBE_EXTERIEUR */
 
 #include <PLATFORM/PLATFORM.H>
+#include <SVGA/SCREEN.H>
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef __PSP__
+extern "C" size_t PspLargestFree(void);
+#endif
 
 #define PERFTRACE_RING_SIZE 256
 
@@ -352,6 +357,51 @@ int Perftrace_Dump(const char *path, int max_samples) {
                 (unsigned long)r->phase_us[PERFTRACE_PHASE_PRESENT]);
     }
 
+    fclose(f);
+    return 0;
+}
+
+static void report_group(FILE *f, const char *name, int world) {
+    static U64 vals[PERFTRACE_RING_SIZE];
+    U64 sum = 0, scene = 0, whole = 0, present = 0;
+    int n = 0;
+    const int start = (s_ring_head - s_ring_count + PERFTRACE_RING_SIZE) % PERFTRACE_RING_SIZE;
+    for (int i = 0; i < s_ring_count; ++i) {
+        const Sample *r = &s_ring[(start + i) % PERFTRACE_RING_SIZE];
+        if ((r->phase_us[PERFTRACE_PHASE_WORLD] != 0) != (world != 0))
+            continue;
+        vals[n++] = r->frame_us;
+        sum += r->frame_us;
+        scene += r->phase_us[PERFTRACE_PHASE_SCENE];
+        whole += r->phase_us[PERFTRACE_PHASE_WORLD];
+        present += r->phase_us[PERFTRACE_PHASE_PRESENT];
+    }
+    if (n == 0) {
+        fprintf(f, "  %-7s none\n", name);
+        return;
+    }
+    qsort(vals, (size_t)n, sizeof(U64), cmp_u64);
+    fprintf(f, "  %-7s n=%d avg=%lu mid=%lu p95=%lu max=%lu | logic=%lu world=%lu objects=%lu present=%lu\n",
+            name, n, (unsigned long)(sum / n), (unsigned long)vals[n / 2],
+            (unsigned long)vals[(n * 95) / 100], (unsigned long)vals[n - 1],
+            (unsigned long)((sum - scene) / n), (unsigned long)(whole / n),
+            (unsigned long)((scene - whole - present) / n), (unsigned long)(present / n));
+}
+
+int Perftrace_Report(const char *path, const char *label) {
+    FILE *f = fopen(path, "a");
+    if (!f)
+        return -1;
+    U32 hash = 2166136261u;
+    for (U32 i = 0; i < ModeDesiredX * ModeDesiredY; ++i)
+        hash = (hash ^ ((const U8 *)Log)[i]) * 16777619u;
+    fprintf(f, "%s cube=%ld size=%lux%lu frames=%d picture=%08lx\n", label, (long)NumCube,
+            (unsigned long)ModeDesiredX, (unsigned long)ModeDesiredY, s_ring_count, (unsigned long)hash);
+    report_group(f, "whole", 1);
+    report_group(f, "objects", 0);
+#ifdef __PSP__
+    fprintf(f, "  memory: largest free block %lu KB\n", (unsigned long)(PspLargestFree() / 1024));
+#endif
     fclose(f);
     return 0;
 }

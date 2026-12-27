@@ -2451,13 +2451,13 @@ void BackupAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     //----- Angle Superieur Gauche
     src = (U8 *)Log + TabOffLine[y0] + x0;
 
-    *(U32 *)dest = *(U32 *)src; // 1ere ligne
+    *(U32_ANY *)dest = *(U32_ANY *)src; // 1ere ligne
     dest[4] = src[4];
 
     dest[5] = src[stride]; // 2nd ligne
-    *(S16 *)(dest + 6) = *(S16 *)(src + stride + 1);
+    *(S16_ANY *)(dest + 6) = *(S16_ANY *)(src + stride + 1);
 
-    *(S16 *)(dest + 8) = *(S16 *)(src + stride * 2); // 3eme ligne
+    *(S16_ANY *)(dest + 8) = *(S16_ANY *)(src + stride * 2); // 3eme ligne
 
     dest[10] = src[stride * 3]; // 4eme ligne
     dest[11] = src[stride * 4]; // 5eme ligne
@@ -2470,26 +2470,26 @@ void BackupAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     dest[0] = src[0];      // 1ere ligne
     dest[1] = src[stride]; // 2eme ligne
 
-    *(S16 *)(dest + 2) = *(S16 *)(src + stride * 2); // 3eme ligne
+    *(S16_ANY *)(dest + 2) = *(S16_ANY *)(src + stride * 2); // 3eme ligne
 
-    *(S16 *)(dest + 4) = *(S16 *)(src + stride * 3); // 4eme ligne
+    *(S16_ANY *)(dest + 4) = *(S16_ANY *)(src + stride * 3); // 4eme ligne
     dest[6] = src[stride * 3 + 2];
 
     dest[7] = src[stride * 4]; // 5eme ligne
-    *(U32 *)(dest + 8) = *(U32 *)(src + stride * 4 + 1);
+    *(U32_ANY *)(dest + 8) = *(U32_ANY *)(src + stride * 4 + 1);
 
     dest += 12;
 
     //----- Angle Superieur Droit
     src = (U8 *)Log + TabOffLine[y0] + x1;
 
-    *(U32 *)dest = *(U32 *)(src - 4); // 1ere ligne
+    *(U32_ANY *)dest = *(U32_ANY *)(src - 4); // 1ere ligne
     dest[4] = src[0];
 
     dest[5] = src[stride - 2]; // 2nd ligne
-    *(S16 *)(dest + 6) = *(S16 *)(src + stride - 1);
+    *(S16_ANY *)(dest + 6) = *(S16_ANY *)(src + stride - 1);
 
-    *(S16 *)(dest + 8) = *(S16 *)(src + stride * 2 - 1); // 3eme ligne
+    *(S16_ANY *)(dest + 8) = *(S16_ANY *)(src + stride * 2 - 1); // 3eme ligne
 
     dest[10] = src[stride * 3]; // 4eme ligne
     dest[11] = src[stride * 4]; // 5eme ligne
@@ -2502,13 +2502,13 @@ void BackupAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     dest[0] = src[0];      // 1ere ligne
     dest[1] = src[stride]; // 2eme ligne
 
-    *(S16 *)(dest + 2) = *(S16 *)(src + stride * 2 - 1); // 3eme ligne
+    *(S16_ANY *)(dest + 2) = *(S16_ANY *)(src + stride * 2 - 1); // 3eme ligne
 
-    *(S16 *)(dest + 4) = *(S16 *)(src + stride * 3 - 1); // 4eme ligne
+    *(S16_ANY *)(dest + 4) = *(S16_ANY *)(src + stride * 3 - 1); // 4eme ligne
     dest[6] = src[stride * 3 - 2];
 
     dest[7] = src[stride * 4 - 4]; // 5eme ligne
-    *(U32 *)(dest + 8) = *(U32 *)(src + stride * 4 - 3);
+    *(U32_ANY *)(dest + 8) = *(U32_ANY *)(src + stride * 4 - 3);
 }
 
 //──────────────────────────────────────────────────────────────────────────
@@ -2525,13 +2525,13 @@ void RestoreAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     //----- Angle Superieur Gauche
     dest = (U8 *)Log + TabOffLine[y0] + x0;
 
-    *(U32 *)dest = *(U32 *)src; // 1ere ligne
+    *(U32_ANY *)dest = *(U32_ANY *)src; // 1ere ligne
     dest[4] = src[4];
 
     dest[stride] = src[5]; // 2nd ligne
-    *(S16 *)(dest + stride + 1) = *(S16 *)(src + 6);
+    *(S16_ANY *)(dest + stride + 1) = *(S16_ANY *)(src + 6);
 
-    *(S16 *)(dest + stride * 2) = *(S16 *)(src + 8); // 3eme ligne
+    *(S16_ANY *)(dest + stride * 2) = *(S16_ANY *)(src + 8); // 3eme ligne
 
     dest[stride * 3] = src[10]; // 4eme ligne
     dest[stride * 4] = src[11]; // 5eme ligne
@@ -2544,26 +2544,26 @@ void RestoreAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     dest[0] = src[0];      // 1ere ligne
     dest[stride] = src[1]; // 2eme ligne
 
-    *(S16 *)(dest + stride * 2) = *(S16 *)(src + 2); // 3eme ligne
+    *(S16_ANY *)(dest + stride * 2) = *(S16_ANY *)(src + 2); // 3eme ligne
 
-    *(S16 *)(dest + stride * 3) = *(S16 *)(src + 4); // 4eme ligne
+    *(S16_ANY *)(dest + stride * 3) = *(S16_ANY *)(src + 4); // 4eme ligne
     dest[stride * 3 + 2] = src[6];
 
     dest[stride * 4] = src[7]; // 5eme ligne
-    *(U32 *)(dest + stride * 4 + 1) = *(U32 *)(src + 8);
+    *(U32_ANY *)(dest + stride * 4 + 1) = *(U32_ANY *)(src + 8);
 
     src += 12;
 
     //----- Angle Superieur Droit
     dest = (U8 *)Log + TabOffLine[y0] + x1;
 
-    *(U32 *)(dest - 4) = *(U32 *)src; // 1ere ligne
+    *(U32_ANY *)(dest - 4) = *(U32_ANY *)src; // 1ere ligne
     dest[0] = src[4];
 
     dest[stride - 2] = src[5]; // 2nd ligne
-    *(S16 *)(dest + stride - 1) = *(S16 *)(src + 6);
+    *(S16_ANY *)(dest + stride - 1) = *(S16_ANY *)(src + 6);
 
-    *(S16 *)(dest + stride * 2 - 1) = *(S16 *)(src + 8); // 3eme ligne
+    *(S16_ANY *)(dest + stride * 2 - 1) = *(S16_ANY *)(src + 8); // 3eme ligne
 
     dest[stride * 3] = src[10]; // 4eme ligne
     dest[stride * 4] = src[11]; // 5eme ligne
@@ -2576,13 +2576,13 @@ void RestoreAngles(S32 x0, S32 y0, S32 x1, S32 y1) {
     dest[0] = src[0];      // 1ere ligne
     dest[stride] = src[1]; // 2eme ligne
 
-    *(S16 *)(dest + stride * 2 - 1) = *(S16 *)(src + 2); // 3eme ligne
+    *(S16_ANY *)(dest + stride * 2 - 1) = *(S16_ANY *)(src + 2); // 3eme ligne
 
-    *(S16 *)(dest + stride * 3 - 1) = *(S16 *)(src + 4); // 4eme ligne
+    *(S16_ANY *)(dest + stride * 3 - 1) = *(S16_ANY *)(src + 4); // 4eme ligne
     dest[stride * 3 - 2] = src[6];
 
     dest[stride * 4 - 4] = src[7]; // 5eme ligne
-    *(U32 *)(dest + stride * 4 - 3) = *(U32 *)(src + 8);
+    *(U32_ANY *)(dest + stride * 4 - 3) = *(U32_ANY *)(src + 8);
 }
 
 //──────────────────────────────────────────────────────────────────────────

@@ -57,14 +57,14 @@ static PerspectiveWStack_t PerspectiveWStack = {{0}, 0, 0};
  * rounds by the FPU's mode: truncation, which Draw_Triangle sets for the
  * whole triangle.
  *
- * In C we keep it in volatile POLY_REAL (POLYGON/POLYREAL.H) and round with
+ * In C we keep it in POLY_REAL (POLYGON/POLYREAL.H) and round with
  * PolyFistp, which honours the current mode as fistp does.
  *
  * The ASM loads F_256 as a 32-bit float (DWORD), so we must use float
  * for the constant to ensure the same representation.
  */
 
-static volatile POLY_REAL PerspectiveInvW;
+static POLY_REAL PerspectiveInvW;
 
 /* Queue operations — FIFO to match ASM hardware stack behavior */
 static void PerspectiveWStack_clear(void) {
@@ -97,7 +97,7 @@ static U32 PerspectiveWStack_size(void) {
 }
 
 static S32 persp_eval(S32 val) {
-    volatile POLY_REAL product = (POLY_REAL)val * PerspectiveInvW;
+    POLY_REAL product = (POLY_REAL)val * PerspectiveInvW;
     return PolyFistp(product);
 }
 

@@ -26,6 +26,13 @@ project(LBA2)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Option to enable x86 assembly (requires UASM). Default OFF since all ASM is ported to C++.
+if(PSP)
+    set(LBA2_PIC OFF) # the PSP ABI has no position-independent code
+    # The engine has more small globals than the 64 KB small-data window holds.
+    add_compile_options(-G0)
+else()
+    set(LBA2_PIC ON)
+endif()
 option(ENABLE_ASM "Enable x86 assembly (requires UASM assembler)" OFF)
 
 if(ENABLE_ASM)

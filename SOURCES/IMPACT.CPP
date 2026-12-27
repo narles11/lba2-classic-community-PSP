@@ -213,11 +213,11 @@ S32 CompileImpact(U8 *buffer) {
         switch (command) {
         // SAMPLE nom[.wav] frequence decalage volume
         case IMP_SAMPLE:
-            *(S16 *)ptr = (S16)GetValue(); // Num Sample
+            *(S16_ANY *)ptr = (S16)GetValue(); // Num Sample
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Frequence
+            *(S16_ANY *)ptr = (S16)GetValue(); // Frequence
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Decalage
+            *(S16_ANY *)ptr = (S16)GetValue(); // Decalage
             ptr += 2;
             *ptr++ = (U8)GetValue(); // Volume
             nbentities++;
@@ -231,15 +231,15 @@ S32 CompileImpact(U8 *buffer) {
 
         // THROW sprite alpha beta speed poids force
         case IMP_THROW:
-            *(S16 *)ptr = (S16)GetValue(); // Sprite
+            *(S16_ANY *)ptr = (S16)GetValue(); // Sprite
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // alpha
+            *(S16_ANY *)ptr = (S16)GetValue(); // alpha
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // beta
+            *(S16_ANY *)ptr = (S16)GetValue(); // beta
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Speed
+            *(S16_ANY *)ptr = (S16)GetValue(); // Speed
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Poids
+            *(S16_ANY *)ptr = (S16)GetValue(); // Poids
             ptr += 2;
             *ptr++ = (U8)GetValue(); // Force
             nbentities++;
@@ -249,22 +249,22 @@ S32 CompileImpact(U8 *buffer) {
         case IMP_THROW_OBJ:
             GetFicName(); // Body
 #ifdef COMPILATOR
-            *(S16 *)ptr = SearchIndexBodyFix(FicName, "THROW");
+            *(S16_ANY *)ptr = SearchIndexBodyFix(FicName, "THROW");
             ptr += 2;
 #else
             strcpy((char *)ptr, FicName);
             ptr += strlen(FicName);
             *ptr++ = '\0';
 #endif
-            *(S16 *)ptr = (S16)GetValue(); // alpha
+            *(S16_ANY *)ptr = (S16)GetValue(); // alpha
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // beta
+            *(S16_ANY *)ptr = (S16)GetValue(); // beta
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Speed
+            *(S16_ANY *)ptr = (S16)GetValue(); // Speed
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Poids
+            *(S16_ANY *)ptr = (S16)GetValue(); // Poids
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Rotation
+            *(S16_ANY *)ptr = (S16)GetValue(); // Rotation
             ptr += 2;
 
             *ptr++ = (U8)GetValue(); // Force
@@ -273,31 +273,31 @@ S32 CompileImpact(U8 *buffer) {
 
         // THROW_POF nom[.pof] alpha beta speed poids force
         case IMP_THROW_POF:
-            *(S16 *)ptr = (S16)GetValue(); // Num Pof
+            *(S16_ANY *)ptr = (S16)GetValue(); // Num Pof
             ptr += 2;
 
-            *(S16 *)ptr = (S16)GetValue(); // alpha
+            *(S16_ANY *)ptr = (S16)GetValue(); // alpha
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // beta
+            *(S16_ANY *)ptr = (S16)GetValue(); // beta
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Speed
+            *(S16_ANY *)ptr = (S16)GetValue(); // Speed
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Poids
+            *(S16_ANY *)ptr = (S16)GetValue(); // Poids
             ptr += 2;
-            *(S32 *)ptr = GetValue(); // Scale
+            *(S32_ANY *)ptr = GetValue(); // Scale
             ptr += 4;
             nbentities++;
             break;
 
         // SPRITE deb fin tempo scale transparent
         case IMP_SPRITE:
-            *(S16 *)ptr = (S16)GetValue(); // Deb
+            *(S16_ANY *)ptr = (S16)GetValue(); // Deb
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Fin
+            *(S16_ANY *)ptr = (S16)GetValue(); // Fin
             ptr += 2;
-            *(S32 *)ptr = GetValue(); // tempo
+            *(S32_ANY *)ptr = GetValue(); // tempo
             ptr += 4;
-            *(S32 *)ptr = GetValue(); // scale
+            *(S32_ANY *)ptr = GetValue(); // scale
             ptr += 4;
             *ptr++ = (U8)GetValue(); // transparent on/off
             *ptr++ = (U8)GetValue(); // Force
@@ -307,13 +307,13 @@ S32 CompileImpact(U8 *buffer) {
         // FLOW_SPRITE nom[.flow] deb fin tempo scale transparent force
         case IMP_FLOW_SPRITE:
             *ptr++ = (U8)GetValue();       // Num Flow
-            *(S16 *)ptr = (S16)GetValue(); // Deb
+            *(S16_ANY *)ptr = (S16)GetValue(); // Deb
             ptr += 2;
-            *(S16 *)ptr = (S16)GetValue(); // Fin
+            *(S16_ANY *)ptr = (S16)GetValue(); // Fin
             ptr += 2;
-            *(S32 *)ptr = GetValue(); // tempo
+            *(S32_ANY *)ptr = GetValue(); // tempo
             ptr += 4;
-            *(S32 *)ptr = GetValue(); // scale
+            *(S32_ANY *)ptr = GetValue(); // scale
             ptr += 4;
             *ptr++ = (U8)GetValue(); // transparent on/off
             *ptr++ = (U8)GetValue(); // Force
@@ -327,7 +327,7 @@ S32 CompileImpact(U8 *buffer) {
             *ptr++ = (U8)GetValue(); // Num Flow
             GetFicName();            // Body
 #ifdef COMPILATOR
-            *(S16 *)ptr = SearchIndexBodyFix(FicName, "THROW");
+            *(S16_ANY *)ptr = SearchIndexBodyFix(FicName, "THROW");
             ptr += 2;
 #else
             strcpy((char *)ptr, FicName);
@@ -341,16 +341,16 @@ S32 CompileImpact(U8 *buffer) {
         // FLOW_POF nom[.flw] nom[.pof] scale_deb scale_fin tempo speedrot
         case IMP_FLOW_POF:
             *ptr++ = (U8)GetValue();       // Num Flow
-            *(S16 *)ptr = (S16)GetValue(); // Num Pof
+            *(S16_ANY *)ptr = (S16)GetValue(); // Num Pof
             ptr += 2;
 
-            *(S32 *)ptr = GetValue(); // scale_deb
+            *(S32_ANY *)ptr = GetValue(); // scale_deb
             ptr += 4;
-            *(S32 *)ptr = GetValue(); // scale_fin
+            *(S32_ANY *)ptr = GetValue(); // scale_fin
             ptr += 4;
-            *(S32 *)ptr = GetValue(); // tempo scale
+            *(S32_ANY *)ptr = GetValue(); // tempo scale
             ptr += 4;
-            *(S16 *)ptr = (S16)GetValue(); // SpeedRot
+            *(S16_ANY *)ptr = (S16)GetValue(); // SpeedRot
             ptr += 2;
             nbentities++;
             break;

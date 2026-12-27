@@ -18,9 +18,17 @@
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
+#elif defined(__PSP__)
+#include <pspkernel.h>
+#include <psprtc.h>
+#include <pspsysmem.h>
 #else
 #include <sys/sysinfo.h>
 #endif
+#endif
+
+#ifdef __PSP__
+extern "C" size_t PspHeapSize(void);
 #endif
 
 namespace {
@@ -84,6 +92,9 @@ uint64_t HostOs_Counter(void) {
         return 0;
     }
     return (uint64_t)value.QuadPart;
+#elif defined(__PSP__)
+    /* Microseconds since boot; clock_gettime here is the wall clock. */
+    return (uint64_t)sceKernelGetSystemTimeWide();
 #else
     struct timespec value;
     if (clock_gettime(CLOCK_MONOTONIC, &value) != 0) {
@@ -102,12 +113,26 @@ uint64_t HostOs_Frequency(void) {
         return 0;
     }
     return (uint64_t)value.QuadPart;
+#elif defined(__PSP__)
+    return 1000000;
 #else
     return 1000000000;
 #endif
 }
 
 uint64_t HostOs_Ticks(void) {
+#ifdef __PSP__
+    /* Polled many times a frame, and a 64-bit divide is slow here: count on from the
+       last call in 32 bits. Right as long as calls are under 71 minutes apart. */
+    static uint32_t last = 0, rest = 0;
+    static uint64_t ms = 0;
+    const uint32_t now = sceKernelGetSystemTimeLow();
+    const uint32_t us = now - last + rest;
+    last = now;
+    ms += us / 1000;
+    rest = us % 1000;
+    return ms;
+#endif
     const uint64_t frequency = HostOs_Frequency();
     const uint64_t counter = HostOs_Counter();
     return frequency ? (counter / frequency) * 1000 + (counter % frequency) * 1000 / frequency : 0;
@@ -116,6 +141,8 @@ uint64_t HostOs_Ticks(void) {
 void HostOs_Delay(uint32_t ms) {
 #ifdef _WIN32
     Sleep(ms);
+#elif defined(__PSP__)
+    sceKernelDelayThread(ms ? ms * 1000 : 1);
 #else
     struct timespec remaining = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
     while (nanosleep(&remaining, &remaining) != 0)
@@ -129,6 +156,8 @@ void HostOs_Delay(uint32_t ms) {
 uint64_t HostOs_ThreadID(void) {
 #ifdef _WIN32
     return GetCurrentThreadId();
+#elif defined(__PSP__)
+    return (uint64_t)sceKernelGetThreadId();
 #else
     return (uint64_t)(uintptr_t)pthread_self();
 #endif
@@ -139,6 +168,8 @@ int32_t HostOs_CPUCount(void) {
     SYSTEM_INFO info;
     GetSystemInfo(&info);
     return (int32_t)info.dwNumberOfProcessors;
+#elif defined(__PSP__)
+    return 1;
 #else
     long count = sysconf(_SC_NPROCESSORS_ONLN);
     if (count < 1) {
@@ -160,6 +191,9 @@ int32_t HostOs_RAM(void) {
         return 0;
     }
     bytes = info.ullTotalPhys;
+#elif defined(__PSP__)
+    /* What the user partition was given, not installed RAM. */
+    bytes = (uint64_t)sceKernelTotalFreeMemSize() + (uint64_t)PspHeapSize();
 #elif defined(__APPLE__)
     size_t size = sizeof(bytes);
     if (sysctlbyname("hw.memsize", &bytes, &size, NULL, 0) != 0) {
@@ -219,6 +253,12 @@ const char *HostOs_BasePath(void) {
         ErrnoFail("executable path", NULL);
         return NULL;
     }
+#elif defined(__PSP__)
+    /* The loader starts the program in its own folder. */
+    if (!getcwd(s_basePath, sizeof(s_basePath) - 1))
+        return NULL;
+    if (s_basePath[strlen(s_basePath) - 1] != '/')
+        strcat(s_basePath, "/");
 #else
     ssize_t length = readlink("/proc/self/exe", s_basePath, sizeof(s_basePath) - 1);
     if (length < 0 || (size_t)length >= sizeof(s_basePath) - 1) {

@@ -22,3 +22,8 @@ endif()
 # foreach (FILE_ASM IN LISTS SOURCES_FILES_ASM)
 #     set_source_files_properties(${FILE_ASM} PROPERTIES LANGUAGE ASM_MASM)
 # endforeach ()
+
+if(PSP)
+  target_compile_options(poly PRIVATE -O3 -G0 -fsingle-precision-constant)
+endif()
+set_target_properties(poly PROPERTIES CXX_STANDARD 20)

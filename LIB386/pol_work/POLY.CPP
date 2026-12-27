@@ -8,6 +8,12 @@
 #include <SVGA/SCREEN.H>
 #include <SVGA/CLIP.H>
 #include <FILLER.H>
+#include <POLYGON/POLYFLAT.H>
+#include <POLYGON/POLYGOUR.H>
+#include <POLYGON/POLYGTEX.H>
+#include <POLYGON/POLYTEXT.H>
+#include <POLYGON/POLYFILT.H>
+extern "C" S32 GfxDitherShading;
 
 #ifdef ENABLE_POLY_RECORDING
 #include <SNAPSHOT/POLY_RECORDING.H>
@@ -326,10 +332,10 @@ Struc_Point List_Clip_XMax[NB_MAX_EDGES];
 Struc_Point List_Clip_YMin[NB_MAX_EDGES];
 Struc_Point List_Clip_YMax[NB_MAX_EDGES];
 
-double Denom = 0;
-double YB_YA = 0;
-double YC_YA = 0;
-volatile POLY_REAL InvDenom = 0; // ASM's D = 256.0 / raw_Denom, kept at the setup's full width (POLYGON/POLYREAL.H)
+float Denom = 0;
+float YB_YA = 0;
+float YC_YA = 0;
+POLY_REAL InvDenom = 0; // ASM's D = 256.0 / raw_Denom, kept at the setup's full width (POLYGON/POLYREAL.H)
 
 S32 Clip_Num = 0;
 
@@ -384,19 +390,29 @@ void SetFog(S32 z_near, S32 z_far) {
     Fill_Fog_Factor = 256 * 65536 / temp;
 }
 
+/* value * num / den. The PSP does 64-bit divides in a library call of several hundred
+   cycles, so it takes the quotient in single precision: a 256th of a pixel at worst. */
+static inline S32 ClipScale(S32 value, S32 num, S32 den) {
+#ifdef __PSP__
+    return (S32)((float)value * (float)num / (float)den);
+#else
+    return (S32)((S64)value * num / den);
+#endif
+}
+
 void EnterClip(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA, S32 diff) {
     if (Fill_ClipFlag & CLIP_LIGHT) {
-        dst->Pt_Light = pointA->Pt_Light + (S32)((S64)(pointB->Pt_Light - pointA->Pt_Light) * Clip_Num / diff);
+        dst->Pt_Light = pointA->Pt_Light + ClipScale((pointB->Pt_Light - pointA->Pt_Light), Clip_Num, diff);
     }
 
     if (Fill_ClipFlag & CLIP_TEXTURE) {
-        dst->Pt_MapU = pointA->Pt_MapU + (S32)((S64)(pointB->Pt_MapU - pointA->Pt_MapU) * Clip_Num / diff);
-        dst->Pt_MapV = pointA->Pt_MapV + (S32)((S64)(pointB->Pt_MapV - pointA->Pt_MapV) * Clip_Num / diff);
+        dst->Pt_MapU = pointA->Pt_MapU + ClipScale((pointB->Pt_MapU - pointA->Pt_MapU), Clip_Num, diff);
+        dst->Pt_MapV = pointA->Pt_MapV + ClipScale((pointB->Pt_MapV - pointA->Pt_MapV), Clip_Num, diff);
     }
 
     if (Fill_ClipFlag & CLIP_TEXTUREZ) {
         // W
-        dst->Pt_W = pointA->Pt_W + (S32)((S64)(pointB->Pt_W - pointA->Pt_W) * Clip_Num / diff);
+        dst->Pt_W = pointA->Pt_W + ClipScale((pointB->Pt_W - pointA->Pt_W), Clip_Num, diff);
 
         // MapU — ASM uses shr/shl/or bit extraction for the /256, which
         // is arithmetic right shift (floor division).  C's / 256 truncates
@@ -404,24 +420,24 @@ void EnterClip(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA, S32 d
         // Use >> 8 to match the ASM behaviour.
         S32 uwA = (S32)((S64)pointA->Pt_MapU * pointA->Pt_W >> 8);
         S32 uwB = (S32)((S64)pointB->Pt_MapU * pointB->Pt_W >> 8);
-        S32 U_tmp = (S32)((S64)(uwB - uwA) * Clip_Num / diff) + uwA;
-        dst->Pt_MapU = (S32)((S64)U_tmp * 256 / dst->Pt_W);
+        S32 U_tmp = ClipScale((uwB - uwA), Clip_Num, diff) + uwA;
+        dst->Pt_MapU = ClipScale(U_tmp, 256, dst->Pt_W);
 
         // MapV
         S32 vwA = (S32)((S64)pointA->Pt_MapV * pointA->Pt_W >> 8);
         S32 vwB = (S32)((S64)pointB->Pt_MapV * pointB->Pt_W >> 8);
-        S32 V_tmp = (S32)((S64)(vwB - vwA) * Clip_Num / diff) + vwA;
-        dst->Pt_MapV = (S32)((S64)V_tmp * 256 / dst->Pt_W);
+        S32 V_tmp = ClipScale((vwB - vwA), Clip_Num, diff) + vwA;
+        dst->Pt_MapV = ClipScale(V_tmp, 256, dst->Pt_W);
 
         if (Fill_ClipFlag & CLIP_ZBUFFER) {
             S32 zA = (S32)((S64)pointA->Pt_ZO * pointA->Pt_W >> 8);
             S32 zB = (S32)((S64)pointB->Pt_ZO * pointB->Pt_W >> 8);
-            S32 ZO_tmp = (S32)((S64)(zB - zA) * Clip_Num / diff) + zA;
-            dst->Pt_ZO = (S32)((S64)ZO_tmp * 256 / dst->Pt_W);
+            S32 ZO_tmp = ClipScale((zB - zA), Clip_Num, diff) + zA;
+            dst->Pt_ZO = ClipScale(ZO_tmp, 256, dst->Pt_W);
         }
     } else {
         if (Fill_ClipFlag & CLIP_ZBUFFER) {
-            dst->Pt_ZO = pointA->Pt_ZO + (S32)((S64)(pointB->Pt_ZO - pointA->Pt_ZO) * Clip_Num / diff);
+            dst->Pt_ZO = pointA->Pt_ZO + ClipScale((pointB->Pt_ZO - pointA->Pt_ZO), Clip_Num, diff);
         }
     }
 }
@@ -437,7 +453,7 @@ void Generic_ClipXMin(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA
     {
         S32 yA_shifted = (S32)pointA->Pt_YE << 16;
         S32 yDiff_shifted = ((S32)pointB->Pt_YE << 16) - yA_shifted;
-        S32 yInterp = (S32)((S64)yDiff_shifted * Clip_Num / xDiff);
+        S32 yInterp = ClipScale(yDiff_shifted, Clip_Num, xDiff);
         dst->Pt_YE = (S16)((yA_shifted + yInterp) >> 16);
     }
 
@@ -458,7 +474,7 @@ void Generic_ClipXMax(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA
     {
         S32 yA_shifted = (S32)pointA->Pt_YE << 16;
         S32 yDiff_shifted = ((S32)pointB->Pt_YE << 16) - yA_shifted;
-        S32 yInterp = (S32)((S64)yDiff_shifted * Clip_Num / xDiff);
+        S32 yInterp = ClipScale(yDiff_shifted, Clip_Num, xDiff);
         dst->Pt_YE = (S16)((yA_shifted + yInterp) >> 16);
     }
 
@@ -474,7 +490,7 @@ void Generic_ClipYMin(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA
     // ASM interpolates X in <<16 fixed-point: ((XB-XA)<<16) * Clip_Num / diff, then >>16
     {
         S32 xDiff_shifted = ((S32)pointB->Pt_XE - (S32)pointA->Pt_XE) << 16;
-        S32 xInterp = (S32)((S64)xDiff_shifted * Clip_Num / yDiff);
+        S32 xInterp = ClipScale(xDiff_shifted, Clip_Num, yDiff);
         dst->Pt_XE = (S16)((S32)pointA->Pt_XE + (xInterp >> 16));
     }
     dst->Pt_YE = ClipYMin;
@@ -491,7 +507,7 @@ void Generic_ClipYMax(Struc_Point *pointB, Struc_Point *dst, Struc_Point *pointA
     // ASM interpolates X in <<16 fixed-point: ((XB-XA)<<16) * Clip_Num / diff, then >>16
     {
         S32 xDiff_shifted = ((S32)pointB->Pt_XE - (S32)pointA->Pt_XE) << 16;
-        S32 xInterp = (S32)((S64)xDiff_shifted * Clip_Num / yDiff);
+        S32 xInterp = ClipScale(xDiff_shifted, Clip_Num, yDiff);
         dst->Pt_XE = (S16)((S32)pointA->Pt_XE + (xInterp >> 16));
     }
     dst->Pt_YE = ClipYMax;
@@ -750,11 +766,11 @@ S32 Draw_Triangle(Struc_Point *Ptr_Points) {
     YB_YA = PtB->Pt_YE - PtA->Pt_YE;
     YC_YA = PtC->Pt_YE - PtA->Pt_YE;
 
-    volatile POLY_REAL raw_Denom = (POLY_REAL)YB_YA * (POLY_REAL)(PtC->Pt_XE - PtA->Pt_XE) - (POLY_REAL)YC_YA * (POLY_REAL)(PtB->Pt_XE - PtA->Pt_XE);
+    POLY_REAL raw_Denom = (POLY_REAL)YB_YA * (POLY_REAL)(PtC->Pt_XE - PtA->Pt_XE) - (POLY_REAL)YC_YA * (POLY_REAL)(PtB->Pt_XE - PtA->Pt_XE);
 
     // FPU version divides Denom by 256.0, while integer versions
     // multiply by 256 the rest of values that will be divided by Denom.
-    Denom = (double)raw_Denom / 256.0;
+    Denom = (float)raw_Denom / 256.0;
 
     LIB386_TRACE_CPP("Draw_Triangle", "3", "PtA=(%d,%d) PtB=(%d,%d) PtC=(%d,%d) YB_YA=%g YC_YA=%g raw_Denom=%Lg",
                      PtA->Pt_XE, PtA->Pt_YE, PtB->Pt_XE, PtB->Pt_YE, PtC->Pt_XE, PtC->Pt_YE,
@@ -791,6 +807,8 @@ S32 Draw_Triangle(Struc_Point *Ptr_Points) {
 // ║ ALL REGISTERS MODIFIED                                                   ║
 // ║                                                                          ║
 // ╚══════════════════════════════════════════════════════════════════════════╝
+#include "TRIFAST.INC"
+
 S32 Fill_PolyClip(S32 Nb_Points, Struc_Point *Ptr_Points) {
     LIB386_TRACE_CPP("Fill_PolyClip", "1", "nb_pts=%d pts=%p type=%u clipFlag=%u color=%u",
                      Nb_Points, (void *)Ptr_Points, Fill_Type, Fill_ClipFlag, Fill_Color.Num);
@@ -861,6 +879,9 @@ S32 Fill_PolyClip(S32 Nb_Points, Struc_Point *Ptr_Points) {
     if (YMax > ClipYMax) {
         return Fill_ClipYMax(Nb_Points, Ptr_Points);
     }
+
+    if (Tri_Fast(Nb_Points, points))
+        return Fill_LeftSlope;
 
     while (true) {
         // Fill_PolyNoClip::
@@ -938,10 +959,10 @@ S32 Triangle_ReadNextEdgeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, S
 S32 Gouraud_XSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Struc_Point *PtC, S32 LB_LA, S32 LC_LA) {
     // ASM computes: M2 = LC_LA * YB_YA, M1 = LB_LA * YC_YA, F = M2 - M1, result = F * InvDenom
     // all in 80-bit x87 precision (here in POLY_REAL), then fistp rounds in the triangle's mode (truncation)
-    volatile POLY_REAL M1 = (POLY_REAL)LB_LA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL M2 = (POLY_REAL)LC_LA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL F = M2 - M1;
-    volatile POLY_REAL result = F * InvDenom;
+    POLY_REAL M1 = (POLY_REAL)LB_LA * (POLY_REAL)YC_YA;
+    POLY_REAL M2 = (POLY_REAL)LC_LA * (POLY_REAL)YB_YA;
+    POLY_REAL F = M2 - M1;
+    POLY_REAL result = F * InvDenom;
     Fill_Gouraud_XSlope = PolyFistp(result);
     return Triangle_ReadNextEdge(PtA, PtB);
 }
@@ -1000,19 +1021,19 @@ S32 Calc_DitherXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Struc
 // ╚══════════════════════════════════════════════════════════════════════════╝
 S32 Calc_TextureXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Struc_Point *PtC) {
     LIB386_TRACE_CPP("Calc_TextureXSlopeFPU", "1", "type=%u", fillType);
-    volatile POLY_REAL UB_UA = (POLY_REAL)(S32)(PtB->Pt_MapU - PtA->Pt_MapU);
-    volatile POLY_REAL UC_UA = (POLY_REAL)(S32)(PtC->Pt_MapU - PtA->Pt_MapU);
-    volatile POLY_REAL VB_VA = (POLY_REAL)(S32)(PtB->Pt_MapV - PtA->Pt_MapV);
-    volatile POLY_REAL VC_VA = (POLY_REAL)(S32)(PtC->Pt_MapV - PtA->Pt_MapV);
+    POLY_REAL UB_UA = (POLY_REAL)(S32)(PtB->Pt_MapU - PtA->Pt_MapU);
+    POLY_REAL UC_UA = (POLY_REAL)(S32)(PtC->Pt_MapU - PtA->Pt_MapU);
+    POLY_REAL VB_VA = (POLY_REAL)(S32)(PtB->Pt_MapV - PtA->Pt_MapV);
+    POLY_REAL VC_VA = (POLY_REAL)(S32)(PtC->Pt_MapV - PtA->Pt_MapV);
 
-    volatile POLY_REAL K1 = UC_UA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL K2 = UB_UA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL K3 = VB_VA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL M1 = K1 - K2;
-    volatile POLY_REAL K4 = VC_VA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL SlopeU = M1 * InvDenom;
-    volatile POLY_REAL M2 = K4 - K3;
-    volatile POLY_REAL SlopeV = M2 * InvDenom;
+    POLY_REAL K1 = UC_UA * (POLY_REAL)YB_YA;
+    POLY_REAL K2 = UB_UA * (POLY_REAL)YC_YA;
+    POLY_REAL K3 = VB_VA * (POLY_REAL)YC_YA;
+    POLY_REAL M1 = K1 - K2;
+    POLY_REAL K4 = VC_VA * (POLY_REAL)YB_YA;
+    POLY_REAL SlopeU = M1 * InvDenom;
+    POLY_REAL M2 = K4 - K3;
+    POLY_REAL SlopeV = M2 * InvDenom;
 
     Fill_MapU_XSlope = PolyFistp(SlopeU);
     Fill_MapV_XSlope = PolyFistp(SlopeV);
@@ -1022,26 +1043,26 @@ S32 Calc_TextureXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Stru
 
 S32 Calc_TextureGouraudXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Struc_Point *PtC) {
     LIB386_TRACE_CPP("Calc_TextureGouraudXSlopeFPU", "1", "type=%u", fillType);
-    volatile POLY_REAL UB_UA = (POLY_REAL)(S32)(PtB->Pt_MapU - PtA->Pt_MapU);
-    volatile POLY_REAL UC_UA = (POLY_REAL)(S32)(PtC->Pt_MapU - PtA->Pt_MapU);
-    volatile POLY_REAL VB_VA = (POLY_REAL)(S32)(PtB->Pt_MapV - PtA->Pt_MapV);
-    volatile POLY_REAL VC_VA = (POLY_REAL)(S32)(PtC->Pt_MapV - PtA->Pt_MapV);
-    volatile POLY_REAL LB_LA = (POLY_REAL)(S32)(PtB->Pt_Light - PtA->Pt_Light);
-    volatile POLY_REAL LC_LA = (POLY_REAL)(S32)(PtC->Pt_Light - PtA->Pt_Light);
+    POLY_REAL UB_UA = (POLY_REAL)(S32)(PtB->Pt_MapU - PtA->Pt_MapU);
+    POLY_REAL UC_UA = (POLY_REAL)(S32)(PtC->Pt_MapU - PtA->Pt_MapU);
+    POLY_REAL VB_VA = (POLY_REAL)(S32)(PtB->Pt_MapV - PtA->Pt_MapV);
+    POLY_REAL VC_VA = (POLY_REAL)(S32)(PtC->Pt_MapV - PtA->Pt_MapV);
+    POLY_REAL LB_LA = (POLY_REAL)(S32)(PtB->Pt_Light - PtA->Pt_Light);
+    POLY_REAL LC_LA = (POLY_REAL)(S32)(PtC->Pt_Light - PtA->Pt_Light);
 
-    volatile POLY_REAL KBU = UB_UA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL KCU = UC_UA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL KBV = VB_VA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MU = KCU - KBU;
-    volatile POLY_REAL KCV = VC_VA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL KBL = LB_LA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL KCL = LC_LA * (POLY_REAL)YB_YA;
-    volatile POLY_REAL MV = KCV - KBV;
-    volatile POLY_REAL ML = KCL - KBL;
+    POLY_REAL KBU = UB_UA * (POLY_REAL)YC_YA;
+    POLY_REAL KCU = UC_UA * (POLY_REAL)YB_YA;
+    POLY_REAL KBV = VB_VA * (POLY_REAL)YC_YA;
+    POLY_REAL MU = KCU - KBU;
+    POLY_REAL KCV = VC_VA * (POLY_REAL)YB_YA;
+    POLY_REAL KBL = LB_LA * (POLY_REAL)YC_YA;
+    POLY_REAL KCL = LC_LA * (POLY_REAL)YB_YA;
+    POLY_REAL MV = KCV - KBV;
+    POLY_REAL ML = KCL - KBL;
 
-    volatile POLY_REAL SlopeU = MU * InvDenom;
-    volatile POLY_REAL SlopeV = MV * InvDenom;
-    volatile POLY_REAL SlopeL = ML * InvDenom;
+    POLY_REAL SlopeU = MU * InvDenom;
+    POLY_REAL SlopeV = MV * InvDenom;
+    POLY_REAL SlopeL = ML * InvDenom;
 
     Fill_MapU_XSlope = PolyFistp(SlopeU);
     Fill_MapV_XSlope = PolyFistp(SlopeV);
@@ -1092,41 +1113,41 @@ S32 Calc_TextureZXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Str
                      PtA->Pt_W, PtB->Pt_W, PtC->Pt_W);
     LIB386_TRACE_CPP("Calc_TextureZXSlopeFPU", "1c", "YB_YA=%g YC_YA=%g InvDenom=%.20Lg",
                      YB_YA, YC_YA, (long double)InvDenom);
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
 
-    volatile POLY_REAL UBp_UAp = UBp - UAp;
-    volatile POLY_REAL UCp_UAp = UCp - UAp;
-    volatile POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
-    volatile POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
-    volatile POLY_REAL MUC_MUB = MUC - MUB;
+    POLY_REAL UBp_UAp = UBp - UAp;
+    POLY_REAL UCp_UAp = UCp - UAp;
+    POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
+    POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
+    POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
+    POLY_REAL MUC_MUB = MUC - MUB;
 
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL USlope = MUC_MUB * Dp;
-    volatile POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL USlope = MUC_MUB * Dp;
+    POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
     Fill_MapU_XSlope = PolyFistp(USlope);
 
-    volatile POLY_REAL VBp_VAp = VBp - VAp;
-    volatile POLY_REAL VCp_VAp = VCp - VAp;
-    volatile POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
+    POLY_REAL VBp_VAp = VBp - VAp;
+    POLY_REAL VCp_VAp = VCp - VAp;
+    POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
+    POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
 
-    volatile POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
-    volatile POLY_REAL MVC_MVB = MVC - MVB;
-    volatile POLY_REAL WB_WA = WB - WA;
-    volatile POLY_REAL WC_WA = WC - WA;
-    volatile POLY_REAL VSlope = MVC_MVB * Dp;
-    volatile POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
+    POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
+    POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
+    POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
+    POLY_REAL MVC_MVB = MVC - MVB;
+    POLY_REAL WB_WA = WB - WA;
+    POLY_REAL WC_WA = WC - WA;
+    POLY_REAL VSlope = MVC_MVB * Dp;
+    POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
+    POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
     Fill_MapV_XSlope = PolyFistp(VSlope);
-    volatile POLY_REAL MWC_MWB = MWC - MWB;
-    volatile POLY_REAL WSlope = MWC_MWB * Dp;
-    volatile POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_F_256;
+    POLY_REAL MWC_MWB = MWC - MWB;
+    POLY_REAL WSlope = MWC_MWB * Dp;
+    POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_F_256;
     Fill_W_XSlope = PolyFistp(WSlope_scaled);
     LIB386_TRACE_CPP("Calc_TextureZXSlopeFPU", "2", "Dp=%Lg USlope=%.20Lg VSlope=%.20Lg WSlope=%.20Lg",
                      (long double)Dp, (long double)USlope, (long double)VSlope, (long double)WSlope_scaled);
@@ -1144,53 +1165,53 @@ S32 Calc_TextureZGouraudXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *P
     S32 lightB_A = lightB - lightA;
     S32 lightC_A = lightC - lightA;
 
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
 
-    volatile POLY_REAL UBp_UAp = UBp - UAp;
-    volatile POLY_REAL UCp_UAp = UCp - UAp;
-    volatile POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
-    volatile POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
-    volatile POLY_REAL MUC_MUB = MUC - MUB;
+    POLY_REAL UBp_UAp = UBp - UAp;
+    POLY_REAL UCp_UAp = UCp - UAp;
+    POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
+    POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
+    POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
+    POLY_REAL MUC_MUB = MUC - MUB;
 
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL USlope = MUC_MUB * Dp;
-    volatile POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL USlope = MUC_MUB * Dp;
+    POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
     Fill_MapU_XSlope = PolyFistp(USlope);
 
-    volatile POLY_REAL VBp_VAp = VBp - VAp;
-    volatile POLY_REAL VCp_VAp = VCp - VAp;
-    volatile POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
+    POLY_REAL VBp_VAp = VBp - VAp;
+    POLY_REAL VCp_VAp = VCp - VAp;
+    POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
+    POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
 
-    volatile POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
-    volatile POLY_REAL MVC_MVB = MVC - MVB;
-    volatile POLY_REAL WB_WA = WB - WA;
-    volatile POLY_REAL WC_WA = WC - WA;
-    volatile POLY_REAL VSlope = MVC_MVB * Dp;
+    POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
+    POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
+    POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
+    POLY_REAL MVC_MVB = MVC - MVB;
+    POLY_REAL WB_WA = WB - WA;
+    POLY_REAL WC_WA = WC - WA;
+    POLY_REAL VSlope = MVC_MVB * Dp;
 
-    volatile POLY_REAL MLB = (POLY_REAL)lightB_A * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MLC = (POLY_REAL)lightC_A * (POLY_REAL)YB_YA;
+    POLY_REAL MLB = (POLY_REAL)lightB_A * (POLY_REAL)YC_YA;
+    POLY_REAL MLC = (POLY_REAL)lightC_A * (POLY_REAL)YB_YA;
 
     Fill_MapV_XSlope = PolyFistp(VSlope);
 
-    volatile POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
+    POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
+    POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
 
     // Restore D from D': ASM does fmul [F_65536] (REAL4 65536.0)
-    volatile POLY_REAL D = Dp * (POLY_REAL)ASM_F_65536;
+    POLY_REAL D = Dp * (POLY_REAL)ASM_F_65536;
 
-    volatile POLY_REAL MWC_MWB = MWC - MWB;
-    volatile POLY_REAL ML = MLC - MLB;
-    volatile POLY_REAL LSlope = ML * D;
-    volatile POLY_REAL WSlope = MWC_MWB * D;
+    POLY_REAL MWC_MWB = MWC - MWB;
+    POLY_REAL ML = MLC - MLB;
+    POLY_REAL LSlope = ML * D;
+    POLY_REAL WSlope = MWC_MWB * D;
     Fill_Gouraud_XSlope = PolyFistp(LSlope);
-    volatile POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_FInv_256;
     Fill_W_XSlope = PolyFistp(WSlope_scaled);
     return Triangle_ReadNextEdge(PtA, PtB);
 }
@@ -1205,9 +1226,9 @@ S32 Calc_TextureZGouraudXSlopeFPU(U32 fillType, Struc_Point *PtA, Struc_Point *P
 void Calc_ZBufXSlopeFPU(Struc_Point *PtA, Struc_Point *PtB, Struc_Point *PtC)
 //int a1<ebp>, int a2@<edi>, int a3@<esi>, POLY_REAL a4@<st2>, POLY_REAL a5@<st1>, POLY_REAL a6@<st0>)
 {
-    volatile POLY_REAL ZB_ZA = (POLY_REAL)(S32)(PtB->Pt_ZO - PtA->Pt_ZO);
-    volatile POLY_REAL ZC_ZA = (POLY_REAL)(S32)(PtC->Pt_ZO - PtA->Pt_ZO);
-    volatile POLY_REAL slope = (ZC_ZA * (POLY_REAL)YB_YA - ZB_ZA * (POLY_REAL)YC_YA) * InvDenom;
+    POLY_REAL ZB_ZA = (POLY_REAL)(S32)(PtB->Pt_ZO - PtA->Pt_ZO);
+    POLY_REAL ZC_ZA = (POLY_REAL)(S32)(PtC->Pt_ZO - PtA->Pt_ZO);
+    POLY_REAL slope = (ZC_ZA * (POLY_REAL)YB_YA - ZB_ZA * (POLY_REAL)YC_YA) * InvDenom;
     LIB386_TRACE_CPP("Calc_ZBufXSlopeFPU", "1", "ZB_ZA=%.20Lg ZC_ZA=%.20Lg slope=%.20Lg InvDenom=%.20Lg",
                      (long double)ZB_ZA, (long double)ZC_ZA, (long double)slope, (long double)InvDenom);
     Fill_ZBuf_XSlope = PolyFistp(slope);
@@ -1223,54 +1244,54 @@ S32 Calc_XSlopeZBufferFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Stru
 S32 Calc_TextureZXSlopeZBufFPU(U32 fillType, Struc_Point *PtA, Struc_Point *PtB, Struc_Point *PtC) {
     LIB386_TRACE_CPP("Calc_TextureZXSlopeZBufFPU", "1", "type=%u", fillType);
     // Z extracted from Pt_ZO (ASM reads 32-bit at Pt_Light offset, shr 16 gives Pt_ZO)
-    volatile POLY_REAL ZAp = (POLY_REAL)(S32)(U32)PtA->Pt_ZO * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL ZBp = (POLY_REAL)(S32)(U32)PtB->Pt_ZO * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL ZCp = (POLY_REAL)(S32)(U32)PtC->Pt_ZO * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL ZAp = (POLY_REAL)(S32)(U32)PtA->Pt_ZO * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL ZBp = (POLY_REAL)(S32)(U32)PtB->Pt_ZO * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL ZCp = (POLY_REAL)(S32)(U32)PtC->Pt_ZO * (POLY_REAL)PtC->Pt_W;
 
-    volatile POLY_REAL ZBp_ZAp = ZBp - ZAp;
-    volatile POLY_REAL ZCp_ZAp = ZCp - ZAp;
-    volatile POLY_REAL MZB = ZBp_ZAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MZC = ZCp_ZAp * (POLY_REAL)YB_YA;
-    volatile POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
+    POLY_REAL ZBp_ZAp = ZBp - ZAp;
+    POLY_REAL ZCp_ZAp = ZCp - ZAp;
+    POLY_REAL MZB = ZBp_ZAp * (POLY_REAL)YC_YA;
+    POLY_REAL MZC = ZCp_ZAp * (POLY_REAL)YB_YA;
+    POLY_REAL Dp = InvDenom * (POLY_REAL)ASM_FInv_65536;
     // ASM computes (MZB - MZC) * D' (fsubp st(1),st with st(0)=MZC, st(1)=MZB)
-    volatile POLY_REAL MZB_MZC = MZB - MZC;
-    volatile POLY_REAL ZSlope = MZB_MZC * Dp;
+    POLY_REAL MZB_MZC = MZB - MZC;
+    POLY_REAL ZSlope = MZB_MZC * Dp;
     Fill_ZBuf_XSlope = PolyFistp(ZSlope);
 
     // U section (same as TextureZ)
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
-    volatile POLY_REAL UBp_UAp = UBp - UAp;
-    volatile POLY_REAL UCp_UAp = UCp - UAp;
-    volatile POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
-    volatile POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MUC_MUB = MUC - MUB;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UCp = (POLY_REAL)(S32)PtC->Pt_MapU * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL UBp_UAp = UBp - UAp;
+    POLY_REAL UCp_UAp = UCp - UAp;
+    POLY_REAL MUC = UCp_UAp * (POLY_REAL)YB_YA;
+    POLY_REAL MUB = UBp_UAp * (POLY_REAL)YC_YA;
+    POLY_REAL MUC_MUB = MUC - MUB;
 
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL USlope = MUC_MUB * Dp;
-    volatile POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL USlope = MUC_MUB * Dp;
+    POLY_REAL VCp = (POLY_REAL)(S32)PtC->Pt_MapV * (POLY_REAL)PtC->Pt_W;
     Fill_MapU_XSlope = PolyFistp(USlope);
 
-    volatile POLY_REAL VBp_VAp = VBp - VAp;
-    volatile POLY_REAL VCp_VAp = VCp - VAp;
-    volatile POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
+    POLY_REAL VBp_VAp = VBp - VAp;
+    POLY_REAL VCp_VAp = VCp - VAp;
+    POLY_REAL MVB = VBp_VAp * (POLY_REAL)YC_YA;
+    POLY_REAL MVC = VCp_VAp * (POLY_REAL)YB_YA;
 
-    volatile POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
-    volatile POLY_REAL MVC_MVB = MVC - MVB;
-    volatile POLY_REAL WB_WA = WB - WA;
-    volatile POLY_REAL WC_WA = WC - WA;
-    volatile POLY_REAL VSlope = MVC_MVB * Dp;
-    volatile POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
-    volatile POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
+    POLY_REAL WA = (POLY_REAL)PtA->Pt_W;
+    POLY_REAL WB = (POLY_REAL)PtB->Pt_W;
+    POLY_REAL WC = (POLY_REAL)PtC->Pt_W;
+    POLY_REAL MVC_MVB = MVC - MVB;
+    POLY_REAL WB_WA = WB - WA;
+    POLY_REAL WC_WA = WC - WA;
+    POLY_REAL VSlope = MVC_MVB * Dp;
+    POLY_REAL MWB = WB_WA * (POLY_REAL)YC_YA;
+    POLY_REAL MWC = WC_WA * (POLY_REAL)YB_YA;
     Fill_MapV_XSlope = PolyFistp(VSlope);
-    volatile POLY_REAL MWC_MWB = MWC - MWB;
-    volatile POLY_REAL WSlope = MWC_MWB * Dp;
-    volatile POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_F_256;
+    POLY_REAL MWC_MWB = MWC - MWB;
+    POLY_REAL WSlope = MWC_MWB * Dp;
+    POLY_REAL WSlope_scaled = WSlope * (POLY_REAL)ASM_F_256;
     Fill_W_XSlope = PolyFistp(WSlope_scaled);
     LIB386_TRACE_CPP("Calc_TextureZXSlopeZBufFPU", "9", "U_XSlope=%d V_XSlope=%d W_XSlope=%d ZBuf_XSlope=%d", Fill_MapU_XSlope, Fill_MapV_XSlope, Fill_W_XSlope, Fill_ZBuf_XSlope);
     return Triangle_ReadNextEdge(PtA, PtB);
@@ -1361,8 +1382,8 @@ S32 Read_Next_Right(Struc_Point *PtA, Struc_Point *PtB) {
     Fill_RightPoint = point;
     S32 diffX = (point->Pt_XE - oldXMin) << 16;
     // ASM: fdivr F_1 (1/dY) → fild dX → fmulp (dX * 1/dY) → fadd F_1 → fistp
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL slope = (POLY_REAL)diffX * inv_dY + (POLY_REAL)1.0;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL slope = (POLY_REAL)diffX * inv_dY + (POLY_REAL)1.0;
     Fill_RightSlope = PolyFistp(slope);
 
     LIB386_TRACE_CPP("Read_Next_Right", "2", "old=(%d) new=(%d,%d) CurXMax=0x%08x RightSlope=%d diffX=%d diffY=%d",
@@ -1373,8 +1394,8 @@ S32 Read_Next_Right(Struc_Point *PtA, Struc_Point *PtB) {
 
 S32 Read_Next_RightFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Point *PtA, Struc_Point *PtB) {
     // ASM: fdivr F_1 (1/dY) → fild dX → fmulp (dX * 1/dY) → fadd F_1 → fistp
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL slope = (POLY_REAL)diffX * inv_dY + (POLY_REAL)1.0;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL slope = (POLY_REAL)diffX * inv_dY + (POLY_REAL)1.0;
     Fill_LeftSlope = PolyFistp(slope);
     return Read_Next_Right(PtA, PtB);
 }
@@ -1386,7 +1407,7 @@ S32 Read_Next_RightFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Point *PtA, Str
 S32 CalcGouraudTableFPU(U32 fillType, S32 diffX, S32 diffY, S32 diffLight, Struc_Point *PtA, Struc_Point *PtB) {
     // ASM: fild dG → fmulp st(2) (dG*inv_dY) → fistp
     // The inv_dY was pre-computed as 1.0/diffY and left on the FPU stack
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
     Fill_Gouraud_LeftSlope = PolyFistp((POLY_REAL)diffLight * inv_dY);
     // ASM: fild dX → fmul st,st(2) → fadd [F_1] → fistp
     Fill_LeftSlope = PolyFistp((POLY_REAL)diffX * inv_dY + (POLY_REAL)1.0);
@@ -1429,11 +1450,11 @@ S32 Calc_TextureLeftSlopeFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Point *Pt
     Fill_CurMapUMin = (S32)PtA->Pt_MapU << 8;
     Fill_CurMapVMin = (S32)PtA->Pt_MapV << 8;
 
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
-    volatile POLY_REAL USlope = (POLY_REAL)dU * inv_dY;
-    volatile POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
-    volatile POLY_REAL VSlope = (POLY_REAL)dV * inv_dY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
+    POLY_REAL USlope = (POLY_REAL)dU * inv_dY;
+    POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
+    POLY_REAL VSlope = (POLY_REAL)dV * inv_dY;
 
     Fill_LeftSlope = PolyFistp(LeftSlope);
     Fill_MapU_LeftSlope = PolyFistp(USlope);
@@ -1451,12 +1472,12 @@ S32 Calc_TextureGouraudLeftSlopeFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Po
     Fill_CurMapVMin = (S32)PtA->Pt_MapV << 8;
     Fill_CurGouraudMin = ((S32)PtA->Pt_Light + 0x80) << 8;
 
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
-    volatile POLY_REAL VSlope = (POLY_REAL)dV * inv_dY;
-    volatile POLY_REAL USlope = (POLY_REAL)dU * inv_dY;
-    volatile POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
-    volatile POLY_REAL GSlope = (POLY_REAL)dL * inv_dY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
+    POLY_REAL VSlope = (POLY_REAL)dV * inv_dY;
+    POLY_REAL USlope = (POLY_REAL)dU * inv_dY;
+    POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
+    POLY_REAL GSlope = (POLY_REAL)dL * inv_dY;
 
     Fill_LeftSlope = PolyFistp(LeftSlope);
     Fill_MapU_LeftSlope = PolyFistp(USlope);
@@ -1471,38 +1492,38 @@ S32 Calc_TextureZLeftSlopeFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Point *P
                      fillType, diffX, diffY, PtA->Pt_XE, PtA->Pt_YE, PtB->Pt_XE, PtB->Pt_YE);
     LIB386_TRACE_CPP("Calc_TextureZLeftSlopeFPU", "1b", "A: u=%u v=%u w=%d  B: u=%u v=%u w=%d",
                      PtA->Pt_MapU, PtA->Pt_MapV, PtA->Pt_W, PtB->Pt_MapU, PtB->Pt_MapV, PtB->Pt_W);
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
 
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
 
-    volatile POLY_REAL dUp = UBp - UAp;
-    volatile POLY_REAL dVp = VBp - VAp;
-    volatile POLY_REAL dW = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
+    POLY_REAL dUp = UBp - UAp;
+    POLY_REAL dVp = VBp - VAp;
+    POLY_REAL dW = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
 
     Fill_CurWMin = PtA->Pt_W;
-    volatile POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
     Fill_CurMapUMin = PolyFistp(curU);
     Fill_CurMapVMin = PolyFistp(curV);
 
-    volatile POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
-    volatile POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
+    POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
+    POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
     Fill_LeftSlope = PolyFistp(LeftSlope);
 
-    volatile POLY_REAL USlope = dUp * inv256_dY;
-    volatile POLY_REAL VSlope = dVp * inv256_dY;
+    POLY_REAL USlope = dUp * inv256_dY;
+    POLY_REAL VSlope = dVp * inv256_dY;
     // ASM: WSlope = (WB-WA) * inv256_dY, then * F_256 before fistp
-    volatile POLY_REAL WSlope_raw = dW * inv256_dY;
+    POLY_REAL WSlope_raw = dW * inv256_dY;
 
     Fill_CurMapVMin = PolyFistp(curV);
     Fill_MapU_LeftSlope = PolyFistp(USlope);
     Fill_CurMapUMin = PolyFistp(curU);
     // ASM: fmul [F_256] before fistp [Fill_W_LeftSlope]
-    volatile POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
+    POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
     Fill_MapV_LeftSlope = PolyFistp(VSlope);
     Fill_W_LeftSlope = PolyFistp(WSlope);
 
@@ -1529,41 +1550,41 @@ S32 Calc_TextureZGouraudLeftSlopeFPU(U32 fillType, S32 diffX, S32 diffY, Struc_P
 
     Fill_CurGouraudMin = gouraudA;
 
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
 
     // Gouraud slope
-    volatile POLY_REAL GSlope = (POLY_REAL)diffLight * inv_dY;
+    POLY_REAL GSlope = (POLY_REAL)diffLight * inv_dY;
     Fill_Gouraud_LeftSlope = PolyFistp(GSlope);
 
     // X slope calculation
-    volatile POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
-    volatile POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
+    POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
+    POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
     Fill_LeftSlope = PolyFistp(LeftSlope);
 
     // Calculate perspective-corrected texture coordinates (use separate Pt_MapU/Pt_MapV)
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
 
     // Calculate texture coordinate differences
-    volatile POLY_REAL dUp = UBp - UAp;
-    volatile POLY_REAL dVp = VBp - VAp;
+    POLY_REAL dUp = UBp - UAp;
+    POLY_REAL dVp = VBp - VAp;
 
     // Calculate texture slopes (scaled by 1/256)
-    volatile POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL WB_WA = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL USlope = dUp * inv256_dY;
-    volatile POLY_REAL VSlope = dVp * inv256_dY;
+    POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL WB_WA = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
+    POLY_REAL USlope = dUp * inv256_dY;
+    POLY_REAL VSlope = dVp * inv256_dY;
 
-    volatile POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
     Fill_CurMapVMin = PolyFistp(curV);
     Fill_MapU_LeftSlope = PolyFistp(USlope);
     // ASM: WSlope = (WB-WA) * inv256_dY, then fmul [F_256]
-    volatile POLY_REAL WSlope_raw = WB_WA * inv256_dY;
+    POLY_REAL WSlope_raw = WB_WA * inv256_dY;
     Fill_CurMapUMin = PolyFistp(curU);
-    volatile POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
+    POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
     Fill_MapV_LeftSlope = PolyFistp(VSlope);
     Fill_W_LeftSlope = PolyFistp(WSlope);
 
@@ -1581,8 +1602,8 @@ S32 Calc_TextureZGouraudLeftSlopeFPU(U32 fillType, S32 diffX, S32 diffY, Struc_P
 void Calc_ZBufLeftSlopeFPU(S32 diffX, S32 diffY, Struc_Point *PtA, Struc_Point *PtB) {
     S32 diffZ = (S32)(PtB->Pt_ZO - PtA->Pt_ZO) << 8;
     Fill_CurZBufMin = (U32)((S32)PtA->Pt_ZO << 8);
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
-    volatile POLY_REAL ZSlope = (POLY_REAL)diffZ * inv_dY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL ZSlope = (POLY_REAL)diffZ * inv_dY;
     Fill_ZBuf_LeftSlope = PolyFistp(ZSlope);
     LIB386_TRACE_CPP("Calc_ZBufLeftSlopeFPU", "9", "ZBuf_LS=%d CurZBuf=%u", Fill_ZBuf_LeftSlope, Fill_CurZBufMin);
 }
@@ -1599,49 +1620,49 @@ S32 Calc_TextureZLeftSlopeZBufFPU(U32 fillType, S32 diffX, S32 diffY, Struc_Poin
     Fill_CurWMin = PtA->Pt_W;
 
     // Z extracted from Pt_ZO (ASM reads 32-bit at Pt_Light offset, shr 16 gives Pt_ZO)
-    volatile POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
+    POLY_REAL inv_dY = (POLY_REAL)1.0 / (POLY_REAL)diffY;
 
-    volatile POLY_REAL ZAp = (POLY_REAL)(S32)(U32)PtA->Pt_ZO * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL ZBp = (POLY_REAL)(S32)(U32)PtB->Pt_ZO * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL ZA_scaled = ZAp * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL ZB_scaled = ZBp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL ZAp = (POLY_REAL)(S32)(U32)PtA->Pt_ZO * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL ZBp = (POLY_REAL)(S32)(U32)PtB->Pt_ZO * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL ZA_scaled = ZAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL ZB_scaled = ZBp * (POLY_REAL)ASM_FInv_256;
 
     // fist stores to Fill_CurZBufMin (store without pop)
     Fill_CurZBufMin = (U32)PolyFistp(ZA_scaled);
 
-    volatile POLY_REAL dZ_scaled = ZB_scaled - ZA_scaled;
-    volatile POLY_REAL ZSlope = dZ_scaled * inv_dY;
+    POLY_REAL dZ_scaled = ZB_scaled - ZA_scaled;
+    POLY_REAL ZSlope = dZ_scaled * inv_dY;
     Fill_ZBuf_LeftSlope = PolyFistp(ZSlope);
 
     // X slope calculation
-    volatile POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
-    volatile POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
+    POLY_REAL XSlope = (POLY_REAL)diffX * inv_dY;
+    POLY_REAL LeftSlope = XSlope + (POLY_REAL)1.0;
     Fill_LeftSlope = PolyFistp(LeftSlope);
 
     // Calculate perspective-corrected texture coordinates (use separate Pt_MapU/Pt_MapV)
-    volatile POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
-    volatile POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL UAp = (POLY_REAL)(S32)PtA->Pt_MapU * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL UBp = (POLY_REAL)(S32)PtB->Pt_MapU * (POLY_REAL)PtB->Pt_W;
+    POLY_REAL VAp = (POLY_REAL)(S32)PtA->Pt_MapV * (POLY_REAL)PtA->Pt_W;
+    POLY_REAL VBp = (POLY_REAL)(S32)PtB->Pt_MapV * (POLY_REAL)PtB->Pt_W;
 
     // Calculate texture coordinate differences
-    volatile POLY_REAL dUp = UBp - UAp;
-    volatile POLY_REAL dVp = VBp - VAp;
+    POLY_REAL dUp = UBp - UAp;
+    POLY_REAL dVp = VBp - VAp;
 
     // Calculate texture slopes (scaled by 1/256)
-    volatile POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL WB_WA = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
-    volatile POLY_REAL USlope = dUp * inv256_dY;
-    volatile POLY_REAL VSlope = dVp * inv256_dY;
+    POLY_REAL inv256_dY = inv_dY * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL WB_WA = (POLY_REAL)PtB->Pt_W - (POLY_REAL)PtA->Pt_W;
+    POLY_REAL USlope = dUp * inv256_dY;
+    POLY_REAL VSlope = dVp * inv256_dY;
 
-    volatile POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
-    volatile POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curU = UAp * (POLY_REAL)ASM_FInv_256;
+    POLY_REAL curV = VAp * (POLY_REAL)ASM_FInv_256;
     Fill_CurMapVMin = PolyFistp(curV);
     Fill_MapU_LeftSlope = PolyFistp(USlope);
     // ASM: WSlope = (WB-WA) * inv256_dY, then fmul [F_256]
-    volatile POLY_REAL WSlope_raw = WB_WA * inv256_dY;
+    POLY_REAL WSlope_raw = WB_WA * inv256_dY;
     Fill_CurMapUMin = PolyFistp(curU);
-    volatile POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
+    POLY_REAL WSlope = WSlope_raw * (POLY_REAL)ASM_F_256;
     Fill_MapV_LeftSlope = PolyFistp(VSlope);
     Fill_W_LeftSlope = PolyFistp(WSlope);
 

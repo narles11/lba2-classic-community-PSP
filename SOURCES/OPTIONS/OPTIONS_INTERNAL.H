@@ -139,7 +139,8 @@ struct BackBox {
 extern BackBox g_menuBackBox;
 extern char g_menuLegend[128];
 extern char g_menuPageMark[8];
-extern int g_menuVoiceLines, g_menuVoiceNeeded, g_menuVoiceMax, g_menuVoiceWidth;
+extern S32 g_menuVoiceNeeded;
+extern int g_menuVoiceLines, g_menuVoiceMax, g_menuVoiceWidth;
 extern S32 g_menuConsoleBottom; // the line under the console, for `state`
 // The loop's one question about room: does this line fit the voice it would be said in?
 // (It says a row's short help where the help would not.)

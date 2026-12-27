@@ -9,7 +9,7 @@
    Game data on disk (HQR entries, scenes, scripts, saves) is little-endian and
    packed: a 16- or 32-bit field can sit at any byte offset. Read and write such
    fields through these functions, never through a cast pointer such as
-   *(S16 *)ptr. A cast read is undefined at a misaligned address, which 32-bit ARM
+   *(S16_ANY *)ptr. A cast read is undefined at a misaligned address, which 32-bit ARM
    enforces (a paired load faults with SIGBUS), and it gives byte-swapped values on
    a big-endian CPU. These build the value from single bytes, so they are defined
    at any address and give the same value on any CPU. GCC and Clang merge the

@@ -1,3 +1,4 @@
+#include "PERFTRACE.H"
 #include "C_EXTERN.H"
 #include <POLYGON/POLYFILT.H>
 
@@ -678,7 +679,7 @@ void RestartMecaPingouin() {
     ptrobj->WorkFlags |= OBJ_DEAD;
     ptrobj->Obj.Body.Num = -1;
     ptrobj->ZoneSce = -1;
-    *(U32 *)(&ptrobj->Info) = TimerRefHR + 30 * 1000;
+    *(U32_ANY *)(&ptrobj->Info) = TimerRefHR + 30 * 1000;
 
     // init zv pingouin en dur (je sais, c un peu crade, mais c 1 rustine
     // de fin de projet !!!!!!)
@@ -4471,7 +4472,7 @@ void ThrowMecaPingouin(void) {
 
         PtrProjectPoint(ptrobj->Obj.X, ptrobj->Obj.Y, ptrobj->Obj.Z);
         RestoreTimer();
-        *(U32 *)(&ptrobj->Info) = TimerRefHR + 5 * 1000;
+        *(U32_ANY *)(&ptrobj->Info) = TimerRefHR + 5 * 1000;
 
         ptrobj->Info1 = InitIncrustDisp(INCRUST_NUM,
                                         5,
@@ -6290,6 +6291,7 @@ startaffscene:
             ClearImpactRain();
 
     case AFF_ALL_NO_FLIP:
+        Perftrace_PhaseBegin(PERFTRACE_PHASE_WORLD);
         LockTimer();
         BoxReset();
         Cls();
@@ -6340,6 +6342,7 @@ startaffscene:
             RestoreClipWindow();
             UnsetClip();
         }
+        Perftrace_PhaseEnd(PERFTRACE_PHASE_WORLD);
         break;
     }
 

@@ -1,0 +1,169 @@
+#include <malloc.h>
+#include <pspkernel.h>
+#include <psppower.h>
+#include <pspctrl.h>
+#include <pspdebug.h>
+#include <pspdisplay.h>
+#include <pspsdk.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int Lba2Main(int argc, char *argv[]);
+
+PSP_MODULE_INFO("LBA2ENG", 0, 1, 0);
+PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
+PSP_MAIN_THREAD_STACK_SIZE_KB(512);
+/* The rest of the partition stays free for thread stacks and the system. */
+PSP_HEAP_SIZE_KB(-3072);
+PSP_HEAP_THRESHOLD_SIZE_KB(3072);
+
+extern "C" size_t PspHeapSize(void) { return 36u << 20; }
+
+/* Halves its way to the largest block the heap can still give. */
+extern "C" size_t PspLargestFree(void) {
+    size_t low = 0, high = 64u << 20;
+    while (high - low > 4096) {
+        const size_t size = (low + high) / 2;
+        void *volatile block = malloc(size);
+        if (block) {
+            free(block);
+            low = size;
+        } else {
+            high = size;
+        }
+    }
+    return low;
+}
+
+namespace {
+char s_line[1024];
+char *s_args[48];
+
+int ExitCallback(int, int, void *) {
+    sceKernelExitGame();
+    return 0;
+}
+int CallbackThread(SceSize, void *) {
+    const int id = sceKernelCreateCallback("exit", ExitCallback, NULL);
+    sceKernelRegisterExitCallback(id);
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
+const char *const RESULTS = "engine-test.txt";
+bool s_timing = false;
+
+/* The same loop on every run: it shows the clock the processor really has. */
+unsigned TimedLoop() {
+    const unsigned start = sceKernelGetSystemTimeLow();
+    unsigned n = 2000000;
+    __asm__ volatile(".set push\n.set noreorder\n1: bnez %0,1b\naddiu %0,%0,-1\n.set pop" : "+r"(n));
+    return sceKernelGetSystemTimeLow() - start;
+}
+
+} // namespace
+
+/* The one place buttons are read. PSP_FAKE_PAD plays a fixed sequence, for an
+   emulator run with nobody at the controls: Square at the start menu, then forward. */
+extern "C" bool g_pspVsync = false;
+
+extern "C" void PspReadPad(SceCtrlData *pad) {
+    sceCtrlPeekBufferPositive(pad, 1);
+#ifdef PSP_FAKE_PAD
+    const unsigned second = sceKernelGetSystemTimeLow() / 1000000;
+    pad->Lx = pad->Ly = 128;
+    pad->Buttons = second >= 2 && second < 4 ? PSP_FAKE_PAD : second > 6 ? PSP_CTRL_UP : 0;
+#endif
+}
+
+namespace {
+unsigned WaitButton(unsigned wanted) {
+    SceCtrlData pad;
+    do {
+        sceDisplayWaitVblankStart();
+        PspReadPad(&pad);
+    } while (pad.Buttons & wanted);
+    do {
+        sceDisplayWaitVblankStart();
+        PspReadPad(&pad);
+    } while (!(pad.Buttons & wanted));
+    return pad.Buttons & wanted;
+}
+
+void Finished() {
+    if (!s_timing)
+        return;
+    pspDebugScreenInit();
+    pspDebugScreenPrintf("\n\n  The timing test is finished.\n\n"
+                         "  The results are in engine-test.txt, in this game's folder.\n\n"
+                         "  Press X to leave.");
+    WaitButton(PSP_CTRL_CROSS);
+}
+
+/* A PSP program gets no command line. args.txt beside it, one argument per line,
+   is for testing in an emulator; otherwise the player picks one of three. */
+int ReadArguments(char *program) {
+    int count = 0;
+    s_args[count++] = program;
+    const char *name = "args.txt";
+    FILE *file = fopen(name, "r");
+    if (!file) {
+        pspDebugScreenInit();
+        pspDebugScreenPrintf("\n\n  LBA2 engine test 5\n\n\n"
+                             "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
+                             "  Square    Walk around, original camera\n\n"
+                             "  Triangle  Walk around, follow camera\n\n\n"
+                             "  Do the timing test first.\n");
+        const unsigned button = WaitButton(PSP_CTRL_CROSS | PSP_CTRL_SQUARE | PSP_CTRL_TRIANGLE);
+        name = button & PSP_CTRL_CROSS ? "timing.txt" : button & PSP_CTRL_SQUARE ? "walk.txt"
+                                                                                 : "follow.txt";
+        g_pspVsync = !(button & PSP_CTRL_CROSS);
+        s_timing = (button & PSP_CTRL_CROSS) != 0;
+        pspDebugScreenPrintf("\n\n  Loading...");
+        file = fopen(name, "r");
+    }
+    if (file) {
+        const size_t size = fread(s_line, 1, sizeof(s_line) - 1, file);
+        fclose(file);
+        s_line[size] = '\0';
+        for (char *p = strtok(s_line, "\r\n"); p && count < 47; p = strtok(NULL, "\r\n"))
+            s_args[count++] = p;
+    }
+    if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
+        fprintf(out, "LBA2 engine test 5, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
+                name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
+        fclose(out);
+    }
+    return count;
+}
+} // namespace
+
+/* The toolkit's own exit() leaves at once. The engine writes its settings and closes its
+   log in atexit handlers, so run them first, as every other system does. */
+extern "C" void __call_exitprocs(int code, void *library);
+extern "C" void _exit(int code) __attribute__((noreturn));
+extern "C" void exit(int code) {
+    __call_exitprocs(code, NULL);
+    fflush(NULL);
+    _exit(code);
+}
+
+int main(int, char *argv[]) {
+    pspSdkDisableFPUExceptions();
+    scePowerSetClockFrequency(333, 333, 166);
+    const int thread = sceKernelCreateThread("callbacks", CallbackThread, 0x11, 0x1000, 0, NULL);
+    if (thread >= 0)
+        sceKernelStartThread(thread, 0, NULL);
+    /* The current folder is where the program was started from. */
+    if (argv[0] && strchr(argv[0], '/')) {
+        char folder[256];
+        snprintf(folder, sizeof(folder), "%s", argv[0]);
+        *strrchr(folder, '/') = '\0';
+        sceIoChdir(folder);
+    }
+    atexit(Finished);
+    const int count = ReadArguments(argv[0]);
+    const int result = Lba2Main(count, s_args);
+    exit(result);
+}

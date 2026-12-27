@@ -15,6 +15,10 @@ static void copy_qword_via_x87(U8 *dst, const U8 *src) {
 }
 
 void FastCopy(void *dst, void *src, U32 len) {
+#ifdef __PSP__
+    memcpy(dst, src, len);
+    return;
+#endif
     LIB386_TRACE_CPP("FastCopyF", "1", "dst=%p src=%p len=%u", dst, src, len);
     U8 *dst_bytes = (U8 *)dst;
     const U8 *src_bytes = (const U8 *)src;

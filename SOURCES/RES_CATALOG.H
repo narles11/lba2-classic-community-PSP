@@ -31,9 +31,14 @@ extern "C" {
    bound and the static TabOffLine[]/TabOffPhysLine[] sizing can't drift. The
    floor is the 1997 screen, which the UI and the engine's scratch buffers are
    laid out for. */
+#ifdef __PSP__
+#define RES_MIN_W 480 /* the PSP screen; menus are not laid out for it yet */
+#define RES_MIN_H 272
+#else
 #define RES_MIN_W 640
-#define RES_MAX_W 1920
 #define RES_MIN_H 480
+#endif
+#define RES_MAX_W 1920
 #define RES_MAX_H ADELINE_MAX_Y_RES
 
 /* One selectable mode. `tag` is a short provenance word ("classic",

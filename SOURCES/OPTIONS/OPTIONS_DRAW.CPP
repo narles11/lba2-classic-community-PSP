@@ -43,7 +43,8 @@ static void LegendGrow(S32 x0, S32 y0, S32 x1, S32 y1, S32 scale) {
     g_menuLegendBox.y1 = y1 > g_menuLegendBox.y1 ? y1 : g_menuLegendBox.y1;
     g_menuLegendBox.scale = scale;
 }
-int g_menuVoiceLines, g_menuVoiceNeeded, g_menuVoiceMax, g_menuVoiceWidth;
+int g_menuVoiceLines, g_menuVoiceMax, g_menuVoiceWidth;
+S32 g_menuVoiceNeeded;
 
 DrawnRow &Menu_Record(const char *pane, const char *label, const char *value, RowFill fill, int x0, int y0, int x1,
                       int y1) {

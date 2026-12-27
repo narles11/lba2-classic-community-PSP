@@ -81,7 +81,7 @@ extern "C" int AssetPreflight(void) {
      * cutscene playback degrades gracefully it moves to the optional set.) */
     GetMoviePath(path, ADELINE_MAX_PATH, VIDEO_HQR_NAME);
     if (!fileExists(path)) {
-#ifdef DEMO
+#if defined(DEMO) || defined(USE_MVIDEO_NULL)
         /* No demo install has cutscenes, so InitAcf() degrades instead. */
         Log_Warn("optional asset missing: %s in video/ (no cutscenes)",
                  shippedName(VIDEO_HQR_NAME));

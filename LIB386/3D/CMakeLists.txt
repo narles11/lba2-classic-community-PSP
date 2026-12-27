@@ -17,3 +17,7 @@ add_library(3D ${SOURCES_FILES} ${SOURCES_FILES_ASM})
 # foreach (FILE_ASM IN LISTS SOURCES_FILES_ASM)
 #     set_source_files_properties(${FILE_ASM} PROPERTIES LANGUAGE ASM_MASM)
 # endforeach ()
+
+if(PSP)
+  target_compile_options(3D PRIVATE -fsingle-precision-constant)
+endif()

@@ -406,12 +406,12 @@ void DrawArrowGlobe(T_SORT *ptt) {
 }
 //────────────────────────────────────────────────────────────────────────────
 int z_sort(void const *a, void const *b) {
-    return (*(S16 *)a - *(S16 *)b);
+    return (*(S16_ANY *)a - *(S16_ANY *)b);
 }
 /*-------------------------------------------------------------------------*/
 //	For Planet Sort
 int z_sort32(void const *a, void const *b) {
-    return (*(S32 *)a - *(S32 *)b);
+    return (*(S32_ANY *)a - *(S32_ANY *)b);
 }
 //────────────────────────────────────────────────────────────────────────────
 void DrawListHoloGlobe(S32 pos) {

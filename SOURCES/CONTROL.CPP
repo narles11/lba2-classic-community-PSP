@@ -3019,7 +3019,7 @@ static S32 uncarried_get(S32 i) {
     case UC_U16:
         return (S32) * (U16 *)s_uncarried[i].slot;
     default:
-        return *(S32 *)s_uncarried[i].slot;
+        return *(S32_ANY *)s_uncarried[i].slot;
     }
 }
 
@@ -3029,10 +3029,10 @@ static void uncarried_set(S32 i, S32 v) {
         *(U8 *)s_uncarried[i].slot = (U8)v;
         break;
     case UC_U16:
-        *(U16 *)s_uncarried[i].slot = (U16)v;
+        *(U16_ANY *)s_uncarried[i].slot = (U16)v;
         break;
     default:
-        *(S32 *)s_uncarried[i].slot = v;
+        *(S32_ANY *)s_uncarried[i].slot = v;
         break;
     }
 }

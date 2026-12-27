@@ -14,12 +14,12 @@ COMPRESSED_HEADER *GetPtrBlockMemoryHQR(void *ptrhqr, S32 index) {
     index *= 4;
 
     // si num bloc demande > num bloc dans hqr exit
-    if (index >= *(U32 *)ptrhqr) {
+    if (index >= *(U32_ANY *)ptrhqr) {
         return NULL;
     }
 
     // recupere offset bloc
-    seekindex = *(U32 *)((U8 *)ptrhqr + index);
+    seekindex = *(U32_ANY *)((U8 *)ptrhqr + index);
 
     // saute header
     return (COMPRESSED_HEADER *)((U8 *)ptrhqr + seekindex + sizeof(T_HQR_HEADER));
