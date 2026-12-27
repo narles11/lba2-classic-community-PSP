@@ -110,13 +110,15 @@ int ReadArguments(char *program) {
     FILE *file = fopen(name, "r");
     if (!file) {
         pspDebugScreenInit();
-        pspDebugScreenPrintf("\n\n  LBA2 engine test 5\n\n\n"
+        pspDebugScreenPrintf("\n\n  LBA2 engine test 6\n\n\n"
                              "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
-                             "  Square    Walk around, original camera\n\n"
-                             "  Triangle  Walk around, follow camera\n\n\n"
+                             "  Square    Walk around, original camera, 640x480 picture\n\n"
+                             "  Circle    Walk around, original camera, 480x272 picture\n\n"
+                             "  Triangle  Walk around, follow camera, 480x272 picture\n\n\n"
                              "  Do the timing test first.\n");
-        const unsigned button = WaitButton(PSP_CTRL_CROSS | PSP_CTRL_SQUARE | PSP_CTRL_TRIANGLE);
+        const unsigned button = WaitButton(PSP_CTRL_CROSS | PSP_CTRL_SQUARE | PSP_CTRL_CIRCLE | PSP_CTRL_TRIANGLE);
         name = button & PSP_CTRL_CROSS ? "timing.txt" : button & PSP_CTRL_SQUARE ? "walk.txt"
+                                                    : button & PSP_CTRL_CIRCLE   ? "walksmall.txt"
                                                                                  : "follow.txt";
         g_pspVsync = !(button & PSP_CTRL_CROSS);
         s_timing = (button & PSP_CTRL_CROSS) != 0;
@@ -131,7 +133,7 @@ int ReadArguments(char *program) {
             s_args[count++] = p;
     }
     if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
-        fprintf(out, "LBA2 engine test 5, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
+        fprintf(out, "LBA2 engine test 6, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
                 name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
         fclose(out);
     }

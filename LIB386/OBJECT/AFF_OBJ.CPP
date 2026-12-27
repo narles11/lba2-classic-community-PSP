@@ -1318,6 +1318,41 @@ bool TestVisible(STRUC_POLY3_ENV *poly) {
 }
 
 void QuickSort(S32 *beginning, S32 *end) {
+#ifdef __PSP__
+    /* A middle pivot and short runs left for insertion: the lists arrive partly sorted,
+       the worst case for a first-element pivot. Equal values are the same entry, so any
+       correct sort gives the same list. */
+    while (end - beginning > 12) {
+        S32 *left = beginning, *right = end;
+        const S32 pivot = beginning[(end - beginning) >> 1];
+        while (left <= right) {
+            while (*left < pivot)
+                left++;
+            while (*right > pivot)
+                right--;
+            if (left <= right) {
+                const S32 value = *left;
+                *left++ = *right;
+                *right-- = value;
+            }
+        }
+        if (right - beginning < end - left) {
+            QuickSort(beginning, right);
+            beginning = left;
+        } else {
+            QuickSort(left, end);
+            end = right;
+        }
+    }
+    for (S32 *next = beginning + 1; next <= end; next++) {
+        const S32 value = *next;
+        S32 *hole = next;
+        for (; hole > beginning && hole[-1] > value; hole--)
+            *hole = hole[-1];
+        *hole = value;
+    }
+    return;
+#endif
     if (end <= beginning) {
         return;
     }
@@ -1346,6 +1381,41 @@ void QuickSort(S32 *beginning, S32 *end) {
 }
 
 void QuickSortInv(S32 *beginning, S32 *end) {
+#ifdef __PSP__
+    /* A middle pivot and short runs left for insertion: the lists arrive partly sorted,
+       the worst case for a first-element pivot. Equal values are the same entry, so any
+       correct sort gives the same list. */
+    while (end - beginning > 12) {
+        S32 *left = beginning, *right = end;
+        const S32 pivot = beginning[(end - beginning) >> 1];
+        while (left <= right) {
+            while (*left > pivot)
+                left++;
+            while (*right < pivot)
+                right--;
+            if (left <= right) {
+                const S32 value = *left;
+                *left++ = *right;
+                *right-- = value;
+            }
+        }
+        if (right - beginning < end - left) {
+            QuickSortInv(beginning, right);
+            beginning = left;
+        } else {
+            QuickSortInv(left, end);
+            end = right;
+        }
+    }
+    for (S32 *next = beginning + 1; next <= end; next++) {
+        const S32 value = *next;
+        S32 *hole = next;
+        for (; hole > beginning && hole[-1] < value; hole--)
+            *hole = hole[-1];
+        *hole = value;
+    }
+    return;
+#endif
     if (end <= beginning) {
         return;
     }

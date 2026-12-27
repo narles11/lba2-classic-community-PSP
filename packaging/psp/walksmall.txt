@@ -1,0 +1,8 @@
+--no-audio
+--no-autosave
+--resolution
+480x272
+--exec-file
+walksmall.cfg
+--game-dir
+data

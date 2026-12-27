@@ -8,22 +8,25 @@
 
 #include <pspctrl.h>
 #include <pspdisplay.h>
+#include <pspdmac.h>
+#include <pspge.h>
 #include <pspgu.h>
 #include <pspkernel.h>
 #include <psppower.h>
 
 extern "C" void PspReadPad(SceCtrlData *pad);
 extern "C" bool g_pspVsync; /* off only while the timing test measures */
+/* How long the GE took, for the timing report; the game does not wait for it. */
+extern "C" {
+volatile unsigned g_pspGeTime = 0, g_pspGeCount = 0;
+}
 
 namespace {
 bool s_initialized = false;
 bool s_fullscreen = false;
 uint32_t s_width = 0, s_height = 0;
-/* The GE reads the indexed frame itself, so nothing 640x480x4 is ever allocated. */
 bool s_created = false;
 bool s_guReady = false;
-uint8_t *s_staging = NULL;
-uint32_t s_stagingSize = 0;
 unsigned int __attribute__((aligned(64))) s_list[2048];
 uint32_t __attribute__((aligned(64))) s_clut[256];
 SceCtrlData s_pad;
@@ -45,8 +48,42 @@ bool WindowInit(const char *title) {
     return true;
 }
 const int BUFFER_BYTES = 512 * 272 * 2;
+const int BUFFERS = 3;
+/* The frame the GE reads sits after the screen buffers, in the memory it reads fastest. */
+const int FRAME_OFFSET = BUFFERS * BUFFER_BYTES;
+const uint32_t FRAME_MAX = 640 * 480;
+
+/* One buffer is on screen, one may wait for the next refresh, and one is drawn into. The
+   finish and refresh interrupts move a buffer along, so the game never waits for either. */
+volatile int s_shown = 1, s_waiting = -1, s_drawing = 0;
+volatile unsigned s_started = 0;
+volatile bool s_busy = false;
 
 void *BufferOffset(int index) { return (void *)(uintptr_t)(index * BUFFER_BYTES); }
+
+void OnFinish(int) {
+    s_waiting = s_drawing;
+    s_busy = false;
+    g_pspGeTime += sceKernelGetSystemTimeLow() - s_started;
+    ++g_pspGeCount;
+}
+void OnRefresh(int, void *) {
+    const int next = s_waiting;
+    if (next < 0)
+        return;
+    sceDisplaySetFrameBuf((uint8_t *)sceGeEdramGetAddr() + next * BUFFER_BYTES, 512,
+                          PSP_DISPLAY_PIXEL_FORMAT_565, PSP_DISPLAY_SETBUF_IMMEDIATE);
+    s_shown = next;
+    s_waiting = -1;
+}
+int FreeBuffer() {
+    const int state = sceKernelCpuSuspendIntr();
+    int index = 0;
+    while (index == s_shown || index == s_waiting)
+        ++index;
+    sceKernelCpuResumeIntr(state);
+    return index;
+}
 
 void StartGraphics() {
     if (s_guReady)
@@ -67,19 +104,25 @@ void StartGraphics() {
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
+    s_shown = 1;
+    s_waiting = -1;
+    sceGuSetCallback(GU_CALLBACK_FINISH, OnFinish);
+    sceKernelRegisterSubIntrHandler(PSP_VBLANK_INT, 0, (void *)OnRefresh, NULL);
+    sceKernelEnableSubIntr(PSP_VBLANK_INT, 0);
     s_guReady = true;
 }
 
 void Destroy() {
-    free(s_staging);
-    s_staging = NULL;
-    s_stagingSize = 0;
     s_created = false;
     s_width = s_height = 0;
 }
 void WindowEnd() {
     Destroy();
     if (s_guReady) {
+        sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+        sceKernelDisableSubIntr(PSP_VBLANK_INT, 0);
+        sceKernelReleaseSubIntrHandler(PSP_VBLANK_INT, 0);
+        sceGuSetCallback(GU_CALLBACK_FINISH, NULL);
         sceGuDisplay(GU_FALSE);
         sceGuTerm();
         s_guReady = false;
@@ -140,9 +183,13 @@ struct Vertex {
     float x, y, z;
 };
 
-/* The GE takes textures up to 512 wide, so a 640-wide frame goes in two halves. */
-void DrawPart(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, uint32_t height,
-              float left, float scaleX, float scaleY) {
+/* The GE's texture cache holds a narrow strip of a plain bitmap, and a wide sprite
+   refills it on every line. 60 texels are 34 screen pixels in a 640x480 frame, so no
+   strip starts between two pixels. */
+const uint32_t STRIP = 60;
+
+void DrawStrip(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, uint32_t height,
+               float left, float scaleX, float scaleY) {
     const uint32_t base = x0 & ~15u;
     sceGuTexImage(0, 512, 512, pitch, pixels + base);
     Vertex *v = (Vertex *)sceGuGetMemory(2 * sizeof(Vertex));
@@ -162,32 +209,32 @@ void DrawPart(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, u
 bool Present(const PlatformFrame *frame) {
     if (!frame || !s_created || frame->width != s_width || frame->height != s_height)
         return Fail("Indexed frame does not match PSP presentation surface");
-    const uint8_t *pixels = frame->pixels;
-    const uint32_t bytes = frame->pitch * frame->height;
-    if (((uintptr_t)pixels & 15) || (frame->pitch & 15)) {
-        const uint32_t pitch = (frame->width + 15) & ~15u;
-        if (s_stagingSize < pitch * frame->height) {
-            free(s_staging);
-            s_stagingSize = pitch * frame->height;
-            s_staging = (uint8_t *)memalign(64, s_stagingSize);
-            if (!s_staging) {
-                s_stagingSize = 0;
-                return Fail("Unable to allocate the PSP presentation copy");
-            }
-        }
-        for (uint32_t y = 0; y < frame->height; ++y)
-            memcpy(s_staging + y * pitch, pixels + y * frame->pitch, frame->width);
-        pixels = s_staging;
-        sceKernelDcacheWritebackRange(pixels, pitch * frame->height);
+    const uint32_t pitch = (frame->width + 15) & ~15u;
+    if (pitch * frame->height > FRAME_MAX)
+        return Fail("Frame is too large for the PSP presentation copy");
+
+    /* The previous frame's list, palette and copy are the GE's until it finishes. */
+    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
+    while (s_busy)
+        sceKernelDelayThread(50);
+    /* One frame ahead of the screen is enough: this is what holds the game to 60. */
+    while (g_pspVsync && s_waiting >= 0)
+        sceDisplayWaitVblankStart();
+    s_drawing = FreeBuffer();
+
+    uint8_t *copy = (uint8_t *)sceGeEdramGetAddr() + FRAME_OFFSET;
+    if (frame->pitch == pitch) {
+        sceKernelDcacheWritebackAll();
+        sceDmacMemcpy(copy, frame->pixels, pitch * frame->height);
     } else {
-        sceKernelDcacheWritebackRange(pixels, bytes);
+        for (uint32_t y = 0; y < frame->height; ++y)
+            memcpy(copy + y * pitch, frame->pixels + y * frame->pitch, frame->width);
     }
-    const uint32_t pitch = pixels == s_staging ? (frame->width + 15) & ~15u : frame->pitch;
     for (int i = 0; i < 256; ++i) {
         const uint8_t *rgb = frame->palette_rgb + i * 3;
         s_clut[i] = 0xFF000000u | ((uint32_t)rgb[2] << 16) | ((uint32_t)rgb[1] << 8) | rgb[0];
     }
-    sceKernelDcacheWritebackRange(s_clut, sizeof(s_clut));
+    sceKernelDcacheWritebackAll();
 
     /* Keep 4:3 for a 640x480 frame; a 480x272 one fills the screen. */
     const float scaleY = 272.0f / (float)frame->height;
@@ -197,7 +244,10 @@ bool Present(const PlatformFrame *frame) {
     const float left = (float)(int)((480.0f - (float)frame->width * scaleX) * 0.5f);
     const int filter = frame->height == 272 ? GU_NEAREST : GU_LINEAR;
 
+    s_started = sceKernelGetSystemTimeLow();
+    s_busy = true;
     sceGuStart(GU_DIRECT, s_list);
+    sceGuDrawBufferList(GU_PSM_5650, BufferOffset(s_drawing), 512);
     sceGuClear(GU_COLOR_BUFFER_BIT);
     sceGuClutMode(GU_PSM_8888, 0, 0xFF, 0);
     sceGuClutLoad(32, s_clut);
@@ -205,16 +255,11 @@ bool Present(const PlatformFrame *frame) {
     sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
     sceGuTexFilter(filter, filter);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    const uint32_t half = frame->width > 512 ? (frame->width / 2) & ~15u : frame->width;
-    DrawPart(pixels, pitch, 0, half, frame->height, left, scaleX, scaleY);
-    if (half < frame->width)
-        DrawPart(pixels, pitch, half, frame->width, frame->height, left, scaleX, scaleY);
+    for (uint32_t x = 0; x < frame->width; x += STRIP) {
+        const uint32_t end = x + STRIP < frame->width ? x + STRIP : frame->width;
+        DrawStrip(copy, pitch, x, end, frame->height, left, scaleX, scaleY);
+    }
     sceGuFinish();
-    /* The game draws into this frame again as soon as we return. */
-    sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
-    if (g_pspVsync)
-        sceDisplayWaitVblankStart();
-    sceGuSwapBuffers();
     return true;
 }
 bool Poll(PlatformEvent *event) {

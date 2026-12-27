@@ -25,8 +25,9 @@ The program is `build-psp/SOURCES/EBOOT.PBP`.
 ## Run
 
 - Cross: timing test. It walks through fixed scenes by itself and needs no buttons.
-- Square: walk around with the original camera.
-- Triangle: walk around with the follow camera, which is slower.
+- Square: walk around with the original camera, at 640x480 shrunk to the screen.
+- Circle: the same at 480x272, which is faster. Menus are not laid out for this size.
+- Triangle: walk around with the follow camera at 480x272. It is still slow.
 
 HOME quits. Results are written to `engine-test.txt` in the same folder.
 

@@ -58,6 +58,11 @@ int Perftrace_SetLogPath(const char *path);
 /* Append one block to path: the ring's frames split into those that redrew the
    whole scene and those that drew only what moves, with a checksum of the last
    picture. Returns 0, or -1 when the file cannot be written. */
+#ifdef __PSP__
+void Perftrace_WorldPart(int part); /* -1 starts the clock, 0 to 2 book what it shows */
+#else
+#define Perftrace_WorldPart(part)
+#endif
 int Perftrace_Report(const char *path, const char *label);
 
 /* Short status line to a caller-provided sink (the console, typically).

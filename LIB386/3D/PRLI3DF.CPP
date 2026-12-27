@@ -13,6 +13,55 @@ void ProjectList3DF(TYPE_PT *Dst, TYPE_VT16 *Src, S32 NbPt,
                     S32 OrgX, S32 OrgY, S32 OrgZ) {
     LIB386_TRACE_CPP("ProjectList3DF", "1", "Dst=%p Src=%p n=%d", (void *)Dst, (void *)Src, NbPt);
     Projrec_ProjectList3D(NbPt, OrgX, OrgY, OrgZ);
+#ifdef __PSP__
+    /* As below, with the globals held in registers: the compiler has to assume that
+       writing a point may change them. */
+    const S32 nearClip = NearClip, xCentre = XCentre, yCentre = YCentre;
+    const X87_REAL ratioX = (X87_REAL)FRatioX, ratioY = (X87_REAL)FRatioY;
+    S32 xMin = ScreenXMin, xMax = ScreenXMax, yMin = ScreenYMin, yMax = ScreenYMax;
+    S32 x = X0, y = Y0, z = Z0, xe = Xp, ye = Yp;
+    for (S32 i = 0; i < NbPt; i++) {
+        const S32 depth = OrgZ - (S32)Src[i].Z;
+        if (depth < nearClip) {
+            Dst[i].X = -32768;
+            Dst[i].Y = -32768;
+            continue;
+        }
+        x = (S32)Src[i].X - OrgX;
+        y = (S32)Src[i].Y - OrgY;
+        z = depth;
+        const X87_REAL factor = ratioX / (X87_REAL)z;
+        xe = (S32)X87Round((X87_REAL)x * factor);
+        ye = (S32)X87Round((X87_REAL)y * factor * ratioY);
+        const S32 screenX = xCentre + xe;
+        const S32 screenY = yCentre + ye;
+        if (screenX > 32767 || screenX < -32767 || screenY > 32767 || screenY < -32767) {
+            Dst[i].X = -32768;
+            Dst[i].Y = -32768;
+            continue;
+        }
+        if (screenX < xMin)
+            xMin = screenX;
+        if (screenX > xMax)
+            xMax = screenX;
+        if (screenY < yMin)
+            yMin = screenY;
+        if (screenY > yMax)
+            yMax = screenY;
+        Dst[i].X = (S16)screenX;
+        Dst[i].Y = (S16)screenY;
+    }
+    X0 = x;
+    Y0 = y;
+    Z0 = z;
+    Xp = xe;
+    Yp = ye;
+    ScreenXMin = xMin;
+    ScreenXMax = xMax;
+    ScreenYMin = yMin;
+    ScreenYMax = yMax;
+    return;
+#endif
     for (S32 i = 0; i < NbPt; i++) {
         S32 z = OrgZ - (S32)Src[i].Z;
 

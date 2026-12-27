@@ -1,6 +1,8 @@
 #include "DEFINES.H"
 #include "../PERSO.H"
 #include "../RETAILFIX.H"
+#include "../PERFTRACE.H"
+#include <3D/X87REAL.H>
 
 #include <SVGA/SCREEN.H>
 #include <GPU/GPURENDERER.H> // GpuRenderer_IsActive: exterior Log clear under the GPU hybrid
@@ -837,13 +839,83 @@ U32 MaskVisible(U8 *in_ptr) {
 }
 
 /*──────────────────────────────────────────────────────────────────────────*/
+/* The integer path over the whole grid of points, as WorldRotate and Project
+ * give them one at a time. A grid coordinate and a height fit 16 bits and a
+ * matrix term is at most 1.0 in 2.14, so a row's sum fits 32 bits. Depth comes
+ * first: most points of the neighbouring cubes are behind the camera. */
+static void RotateGridInteger(void) {
+    const S32 m11 = MatriceWorldI.I.M11, m12 = MatriceWorldI.I.M12, m13 = MatriceWorldI.I.M13;
+    const S32 m21 = MatriceWorldI.I.M21, m22 = MatriceWorldI.I.M22, m23 = MatriceWorldI.I.M23;
+    const S32 m31 = MatriceWorldI.I.M31, m32 = MatriceWorldI.I.M32, m33 = MatriceWorldI.I.M33;
+    const S32 half = 1 << 13;
+    const S32 camX = CameraXrI, camY = CameraYrI, camZ = CameraZrI;
+    const S32 xMin = ClipXMin, xMax = ClipXMax, yMin = ClipYMin, yMax = ClipYMax;
+#ifdef __PSP__
+    const float factorX = (float)LFactorX, factorY = (float)LFactorY;
+    const S32 xCentre = XCentre, yCentre = YCentre;
+#endif
+    const S32 nearClip = NearClip;
+    const S32 farClip = ClipZFar;
+    const S16 *ptrm = MapSommetY;
+    U8 *ptra = &SommetAffichable[0][0];
+    T_SOMMET_ROT *ptrs = &SommetRot[0][0];
+
+    for (S32 z = 0; z <= NB_COTE * 512; z += 512) {
+        S32 rowZ = m33 * z + half;
+        for (S32 x = 0; x <= NB_COTE * 512; x += 512, rowZ += m31 * 512, ptra++, ptrm++, ptrs++) {
+            const S32 y = *ptrm;
+            const S32 rz = (rowZ + m32 * y) >> 14;
+            const S32 zr = camZ - rz;
+
+            if (zr <= nearClip) {
+                *ptra = 32;
+                continue;
+            }
+            if (zr >= farClip) {
+                *ptra = 0;
+                continue;
+            }
+            const S32 rx = (m11 * x + m12 * y + m13 * z + half) >> 14;
+            const S32 ry = (m21 * x + m22 * y + m23 * z + half) >> 14;
+#ifdef __PSP__
+            /* LongProjectPointIRound's arithmetic, without the call. */
+            const float inverse = 1.0f / (float)-zr;
+            const S32 xp = X87Round((float)(camX - rx) * factorX * inverse) + xCentre;
+            const S32 yp = X87Round((float)(ry - camY) * factorY * inverse) + yCentre;
+#else
+            if (!LongProjectPointIRound(rx, ry, rz, camX, camY, camZ)) {
+                *ptra = 0;
+                continue;
+            }
+            const S32 xp = Xp, yp = Yp;
+#endif
+            U8 flag = 16;
+            if (xp < xMin)
+                flag |= 1;
+            if (xp > xMax)
+                flag |= 2;
+            if (yp < yMin)
+                flag |= 4;
+            if (yp > yMax)
+                flag |= 8;
+            *ptra = flag;
+            ptrs->Zrot = zr;
+            ptrs->X2D = (S16)xp;
+            ptrs->Y2D = (S16)yp;
+        }
+    }
+}
+
+/*──────────────────────────────────────────────────────────────────────────*/
 void AffichageTerrainZBuf(void) {
     S16 *ptrm;
     U8 *ptra;
     T_SOMMET_ROT *ptrs;
 
     // affichage des objets du decors
+    Perftrace_WorldPart(-1);
     AffichageObjetDecorsZBuf();
+    Perftrace_WorldPart(0);
 
     // calcul les coordonnées 2D de chaque points
     PickTerrainPath();
@@ -851,53 +923,57 @@ void AffichageTerrainZBuf(void) {
     ptrm = MapSommetY;
     ptrs = &SommetRot[0][0];
 
-    for (S32 z = 0; z <= NB_COTE * 512; z += 512) {
-        for (S32 x = 0; x <= NB_COTE * 512; x += 512) {
-            S32 zr;
+    if (TerrPath == &CameraPathInteger)
+        RotateGridInteger();
+    else
+        for (S32 z = 0; z <= NB_COTE * 512; z += 512) {
+            for (S32 x = 0; x <= NB_COTE * 512; x += 512) {
+                S32 zr;
 
-            TerrPath->WorldRotate(x, *ptrm, z);
+                TerrPath->WorldRotate(x, *ptrm, z);
 
-            zr = *TerrPath->Zr - Z0;
+                zr = *TerrPath->Zr - Z0;
 
-            // cone clipping
+                // cone clipping
 
-            if (zr <= NearClip) {
-                *ptra = 32;
-            } else if ((zr < ClipZFar)
-                           AND TerrPath->Project(X0, Y0, Z0)) {
-                U8 flag;
+                if (zr <= NearClip) {
+                    *ptra = 32;
+                } else if ((zr < ClipZFar)
+                               AND TerrPath->Project(X0, Y0, Z0)) {
+                    U8 flag;
 
-                flag = 16;
+                    flag = 16;
 
-                if (Xp < ClipXMin)
-                    flag |= 1;
-                if (Xp > ClipXMax)
-                    flag |= 2;
-                if (Yp < ClipYMin)
-                    flag |= 4;
-                if (Yp > ClipYMax)
-                    flag |= 8;
+                    if (Xp < ClipXMin)
+                        flag |= 1;
+                    if (Xp > ClipXMax)
+                        flag |= 2;
+                    if (Yp < ClipYMin)
+                        flag |= 4;
+                    if (Yp > ClipYMax)
+                        flag |= 8;
 
-                *ptra = flag;
+                    *ptra = flag;
 
-                ptrs->Zrot = zr;
+                    ptrs->Zrot = zr;
 
-                ptrs->X2D = (S16)Xp;
-                ptrs->Y2D = (S16)Yp;
+                    ptrs->X2D = (S16)Xp;
+                    ptrs->Y2D = (S16)Yp;
 
-            } else {
-                *ptra = 0;
+                } else {
+                    *ptra = 0;
+                }
+
+                ptra++;
+                ptrm++;
+                ptrs++;
             }
-
-            ptra++;
-            ptrm++;
-            ptrs++;
         }
-    }
 
     PtrMap = GroundTexture;
     RepMask = 0xFFFF;
     Fill_GroundTiles = 1;
+    Perftrace_WorldPart(1);
 
     ptra = &SommetAffichable[0][0];
     ptrs = &SommetRot[0][0];
@@ -905,6 +981,13 @@ void AffichageTerrainZBuf(void) {
     for (S32 z = 0; z < NB_COTE; z++) {
         for (S32 x = 0; x < NB_COTE; x++) {
             S32 mask;
+
+            /* Four corners all behind or all too far: nothing to draw. */
+            if (ptra[0] == ptra[1] && ptra[0] == ptra[65] && ptra[0] == ptra[66] && !(ptra[0] & 16)) {
+                ptra++;
+                ptrs++;
+                continue;
+            }
 
             mask = MaskVisible(ptra);
 
@@ -931,6 +1014,7 @@ void AffichageTerrainZBuf(void) {
 
     Fill_GroundTiles = 0;
     DrawOneSea(Y_SEA);
+    Perftrace_WorldPart(2);
 
 #ifdef LBA_EDITOR
     if (FlagInfos & INFO_DECORS) {

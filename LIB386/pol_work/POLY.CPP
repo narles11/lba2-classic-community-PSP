@@ -359,14 +359,7 @@ void SetCLUT(U32 defaultline) {
     // update PtrTruePal and calculate new value for PtrCLUTGouraud
     PtrTruePal = nextPtrTruePal;
     PtrCLUTGouraud = PtrCLUTFog + ((defaultline << 8) & 0xF000);
-    U8 *dst = (U8 *)Fill_Logical_Palette;
-    U8 *src = (U8 *)PtrTruePal;
-
-    for (int i = 0; i < 256 / 8; i++) {
-        memcpy(dst, src, 8);
-        dst += 8;
-        src += 8;
-    }
+    memcpy(Fill_Logical_Palette, PtrTruePal, 256);
 }
 
 void SetFog(S32 z_near, S32 z_far) {

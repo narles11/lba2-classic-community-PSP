@@ -18,6 +18,17 @@
 
 #ifdef __PSP__
 extern "C" size_t PspLargestFree(void);
+extern "C" volatile unsigned g_pspGeTime, g_pspGeCount;
+extern "C" unsigned sceKernelGetSystemTimeLow(void);
+
+/* Where a whole redraw's time goes: decors, the grid's points, its polygons. */
+static unsigned s_worldParts[3], s_worldStart;
+void Perftrace_WorldPart(int part) {
+    const unsigned now = sceKernelGetSystemTimeLow();
+    if (part >= 0)
+        s_worldParts[part] += now - s_worldStart;
+    s_worldStart = now;
+}
 #endif
 
 #define PERFTRACE_RING_SIZE 256
@@ -400,7 +411,13 @@ int Perftrace_Report(const char *path, const char *label) {
     report_group(f, "whole", 1);
     report_group(f, "objects", 0);
 #ifdef __PSP__
-    fprintf(f, "  memory: largest free block %lu KB\n", (unsigned long)(PspLargestFree() / 1024));
+    fprintf(f, "  memory: largest free block %lu KB; graphics chip avg %u us\n",
+            (unsigned long)(PspLargestFree() / 1024), g_pspGeCount ? g_pspGeTime / g_pspGeCount : 0);
+    if (s_worldParts[0])
+        fprintf(f, "  world, total us: decors %u, points %u, ground %u\n",
+                s_worldParts[0], s_worldParts[1], s_worldParts[2]);
+    s_worldParts[0] = s_worldParts[1] = s_worldParts[2] = 0;
+    g_pspGeTime = g_pspGeCount = 0;
 #endif
     fclose(f);
     return 0;
