@@ -20,7 +20,7 @@ The program is `build-psp/SOURCES/EBOOT.PBP`.
 
 1. Make a folder `PSP/GAME/LBA2ENG` on the PSP.
 2. Copy `EBOOT.PBP` and the `.cfg` and `.txt` files from this folder into it.
-3. Put the game files (`.HQR`, `.ILE`, `.OBL`) from your own copy of the game in `LBA2ENG/data`. They are not included here and must never be committed.
+3. Make a folder `LBA2ENG/data` and put the disc image (`.bin` and `.cue`) from your own copy of the game in it. The extracted `.HQR`, `.ILE` and `.OBL` files also work. Game files are not included here and must never be committed.
 
 ## Run
 

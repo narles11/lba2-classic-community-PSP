@@ -11,3 +11,5 @@ run.cfg
 --tick
 1887
 --exit
+--game-dir
+data

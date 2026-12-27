@@ -4,3 +4,5 @@
 640x480
 --exec-file
 follow.cfg
+--game-dir
+data
