@@ -29,3 +29,7 @@ The program is `build-psp/SOURCES/EBOOT.PBP`.
 - Triangle: walk around with the follow camera, which is slower.
 
 HOME quits. Results are written to `engine-test.txt` in the same folder.
+
+## Pushing to `main`
+
+If GitHub Actions is enabled, `.github/workflows/release-latest.yml` publishes a public pre-release for the desktop, mobile and console targets on every push to `main`. Put `[skip ci]` in the last commit message of a push to avoid that.
