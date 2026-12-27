@@ -1,0 +1,31 @@
+# PSP engine test
+
+A test build that measures the engine on a real PSP. It is not a playable port: there is no sound, music or video, and menus are not laid out for the PSP screen.
+
+## Build
+
+Needs the [pspdev](https://github.com/pspdev/pspdev) toolchain, with `PSPDEV` set and `$PSPDEV/bin` on `PATH`. From the repository root:
+
+```sh
+cmake -B build-psp -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPLATFORM_BACKEND=null -DSOUND_BACKEND=null \
+  -DMVIDEO_BACKEND=null -DGPURENDERER=OFF -DENABLE_ASM=OFF -DLBA2_BUILD_TESTS=OFF \
+  -DLBA2_BUILD_ASM_EQUIV_TESTS=OFF -DLBA2_LINK_STATIC=ON -DLBA2_GAMEPAD_STICK_LAYOUT=ON
+cmake --build build-psp -j
+```
+
+The program is `build-psp/SOURCES/EBOOT.PBP`.
+
+## Install
+
+1. Make a folder `PSP/GAME/LBA2ENG` on the PSP.
+2. Copy `EBOOT.PBP` and the `.cfg` and `.txt` files from this folder into it.
+3. Put the game files (`.HQR`, `.ILE`, `.OBL`) from your own copy of the game in `LBA2ENG/data`. They are not included here and must never be committed.
+
+## Run
+
+- Cross: timing test. It walks through fixed scenes by itself and needs no buttons.
+- Square: walk around with the original camera.
+- Triangle: walk around with the follow camera, which is slower.
+
+HOME quits. Results are written to `engine-test.txt` in the same folder.

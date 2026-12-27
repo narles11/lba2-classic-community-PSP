@@ -1,0 +1,6 @@
+--no-audio
+--no-autosave
+--resolution
+640x480
+--exec-file
+follow.cfg

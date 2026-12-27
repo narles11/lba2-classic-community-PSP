@@ -1,0 +1,13 @@
+--no-audio
+--no-autosave
+--resolution
+480x272
+--fixed-dt
+50
+--res-switch-test
+640x480@940
+--exec-file
+run.cfg
+--tick
+1887
+--exit
