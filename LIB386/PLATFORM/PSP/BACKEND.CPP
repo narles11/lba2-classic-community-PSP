@@ -51,7 +51,7 @@ const int BUFFER_BYTES = 512 * 272 * 2;
 const int BUFFERS = 3;
 /* The frame the GE reads sits after the screen buffers, in the memory it reads fastest. */
 const int FRAME_OFFSET = BUFFERS * BUFFER_BYTES;
-const uint32_t FRAME_MAX = 640 * 480;
+const uint32_t FRAME_MAX = 848 * 480;
 
 /* One buffer is on screen, one may wait for the next refresh, and one is drawn into. The
    finish and refresh interrupts move a buffer along, so the game never waits for either. */
@@ -184,9 +184,18 @@ struct Vertex {
 };
 
 /* The GE's texture cache holds a narrow strip of a plain bitmap, and a wide sprite
-   refills it on every line. 60 texels are 34 screen pixels in a 640x480 frame, so no
-   strip starts between two pixels. */
-const uint32_t STRIP = 60;
+   refills it on every line. The widest strip up to 60 texels that covers whole screen
+   pixels, so none starts between two: 60 in a 640x480 frame (34 pixels), 53 in an
+   848x480 one (30 pixels). */
+uint32_t StripWidth(float scale) {
+    for (uint32_t width = 60; width >= 32; --width) {
+        const float pixels = (float)width * scale;
+        const float off = pixels - (float)(int)(pixels + 0.5f);
+        if (off > -0.01f && off < 0.01f)
+            return width;
+    }
+    return 60;
+}
 
 void DrawStrip(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, uint32_t height,
                float left, float scaleX, float scaleY) {
@@ -236,7 +245,7 @@ bool Present(const PlatformFrame *frame) {
     }
     sceKernelDcacheWritebackAll();
 
-    /* Keep 4:3 for a 640x480 frame; a 480x272 one fills the screen. */
+    /* Keep 4:3 for a 640x480 frame; 848x480 and 480x272 fill the screen. */
     const float scaleY = 272.0f / (float)frame->height;
     float scaleX = scaleY;
     if ((float)frame->width * scaleX > 480.0f)
@@ -255,8 +264,9 @@ bool Present(const PlatformFrame *frame) {
     sceGuTexFunc(GU_TFX_REPLACE, GU_TCC_RGB);
     sceGuTexFilter(filter, filter);
     sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    for (uint32_t x = 0; x < frame->width; x += STRIP) {
-        const uint32_t end = x + STRIP < frame->width ? x + STRIP : frame->width;
+    const uint32_t strip = StripWidth(scaleX);
+    for (uint32_t x = 0; x < frame->width; x += strip) {
+        const uint32_t end = x + strip < frame->width ? x + strip : frame->width;
         DrawStrip(copy, pitch, x, end, frame->height, left, scaleX, scaleY);
     }
     sceGuFinish();

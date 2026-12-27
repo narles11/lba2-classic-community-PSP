@@ -1,7 +1,7 @@
 --no-autosave
 --resolution
-480x272
+640x480
 --exec-file
-walksmall.cfg
+walk.cfg
 --game-dir
 data

@@ -1,6 +1,6 @@
 --no-autosave
 --resolution
-640x480
+848x480
 --exec-file
 walk.cfg
 --game-dir
