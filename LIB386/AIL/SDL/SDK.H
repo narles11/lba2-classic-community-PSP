@@ -4,12 +4,12 @@
    host, under AIL_ names: the output transport's spec, log and error, a thread,
    a semaphore, an atomic, the clock and the WAV hints. The rules files reach the
    host only through this header and AUDIO_DEVICE.H, so another transport can
-   take SDL's place: SDL2 and SDL3 below, or XAudio2 (AUDIO_DEVICE_XAUDIO2.CPP)
-   for a UWP build without SDL. */
+   take SDL's place: SDL2 and SDL3 below, or for a build without SDL, XAudio2 on
+   UWP (AUDIO_DEVICE_XAUDIO2.CPP) and the PSP's (AUDIO_DEVICE_PSP.CPP). */
 
 #include <SYSTEM/ADELINE_TYPES.H>
 
-#ifdef LBA2_AIL_XAUDIO2
+#if defined(LBA2_AIL_XAUDIO2) || defined(LBA2_AIL_PSP)
 
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +33,11 @@ typedef struct {
     int channels;
     int freq;
 } AILAudioSpec;
+#ifdef LBA2_AIL_PSP
+#define AILCALL
+#else
 #define AILCALL __cdecl
+#endif
 
 void AIL_Log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 bool AIL_SetError(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

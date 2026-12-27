@@ -59,7 +59,7 @@ void ChangeVolumeVideoAudio(S32 volume) {
 
 #ifdef LBA2_MUSIC_TESTS
 float VideoAudio_TestGain(void) {
-#if defined(LBA2_USE_SDL2) || defined(LBA2_AIL_XAUDIO2)
+#if defined(LBA2_USE_SDL2) || defined(LBA2_AIL_XAUDIO2) || defined(LBA2_AIL_PSP)
     return -1.0f;
 #else
     return videoStream ? SDL_GetAudioStreamGain(videoStream) : -1.0f;

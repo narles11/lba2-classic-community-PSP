@@ -2,7 +2,7 @@
 
 #include "SDK.H"
 
-#if defined(LBA2_USE_SDL2) || defined(LBA2_AIL_XAUDIO2)
+#if defined(LBA2_USE_SDL2) || defined(LBA2_AIL_XAUDIO2) || defined(LBA2_AIL_PSP)
 struct AILAudioStream;
 #else
 typedef SDL_AudioStream AILAudioStream;

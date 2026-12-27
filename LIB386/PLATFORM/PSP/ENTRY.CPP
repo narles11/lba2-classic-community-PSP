@@ -1,3 +1,5 @@
+#include <SYSTEM/ADELINE_TYPES.H>
+
 #include <malloc.h>
 #include <pspkernel.h>
 #include <psppower.h>
@@ -37,10 +39,35 @@ extern "C" size_t PspLargestFree(void) {
 }
 
 namespace {
+const char *const RESULTS = "engine-test.txt";
+unsigned s_started = 0;
+} // namespace
+
+#ifdef USE_SOUND_PSP
+extern "C" volatile U32 g_pspAudioMixUs, g_pspAudioMixPeak, g_pspAudioLate;
+extern "C" U32 PspAudioWorkerUs(void);
+
+/* What sound cost the processor since the program started. */
+static void ReportSound() {
+    const unsigned seconds = (sceKernelGetSystemTimeLow() - s_started) / 1000000;
+    FILE *out = fopen(RESULTS, "a");
+    if (!out)
+        return;
+    fprintf(out, "sound: %u s played, mixing %u us, music decoding %u us, longest mix %u us, late buffers %u\n",
+            seconds, (unsigned)g_pspAudioMixUs, (unsigned)PspAudioWorkerUs(), (unsigned)g_pspAudioMixPeak,
+            (unsigned)g_pspAudioLate);
+    fclose(out);
+}
+#else
+static void ReportSound() {}
+#endif
+
+namespace {
 char s_line[1024];
 char *s_args[48];
 
 int ExitCallback(int, int, void *) {
+    ReportSound();
     sceKernelExitGame();
     return 0;
 }
@@ -51,7 +78,6 @@ int CallbackThread(SceSize, void *) {
     return 0;
 }
 
-const char *const RESULTS = "engine-test.txt";
 bool s_timing = false;
 
 /* The same loop on every run: it shows the clock the processor really has. */
@@ -110,12 +136,12 @@ int ReadArguments(char *program) {
     FILE *file = fopen(name, "r");
     if (!file) {
         pspDebugScreenInit();
-        pspDebugScreenPrintf("\n\n  LBA2 engine test 6\n\n\n"
+        pspDebugScreenPrintf("\n\n  LBA2 port, test 7: sound\n\n\n"
                              "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
                              "  Square    Walk around, original camera, 640x480 picture\n\n"
                              "  Circle    Walk around, original camera, 480x272 picture\n\n"
                              "  Triangle  Walk around, follow camera, 480x272 picture\n\n\n"
-                             "  Do the timing test first.\n");
+                             "  Walking has sound. The timing test has none.\n");
         const unsigned button = WaitButton(PSP_CTRL_CROSS | PSP_CTRL_SQUARE | PSP_CTRL_CIRCLE | PSP_CTRL_TRIANGLE);
         name = button & PSP_CTRL_CROSS ? "timing.txt" : button & PSP_CTRL_SQUARE ? "walk.txt"
                                                     : button & PSP_CTRL_CIRCLE   ? "walksmall.txt"
@@ -133,7 +159,7 @@ int ReadArguments(char *program) {
             s_args[count++] = p;
     }
     if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
-        fprintf(out, "LBA2 engine test 6, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
+        fprintf(out, "LBA2 port test 7, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
                 name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
         fclose(out);
     }
@@ -147,14 +173,16 @@ extern "C" void __call_exitprocs(int code, void *library);
 extern "C" void _exit(int code) __attribute__((noreturn));
 extern "C" void exit(int code) {
     __call_exitprocs(code, NULL);
+    ReportSound();
     fflush(NULL);
     _exit(code);
 }
 
 int main(int, char *argv[]) {
+    s_started = sceKernelGetSystemTimeLow();
     pspSdkDisableFPUExceptions();
     scePowerSetClockFrequency(333, 333, 166);
-    const int thread = sceKernelCreateThread("callbacks", CallbackThread, 0x11, 0x1000, 0, NULL);
+    const int thread = sceKernelCreateThread("callbacks", CallbackThread, 0x11, 0x4000, 0, NULL);
     if (thread >= 0)
         sceKernelStartThread(thread, 0, NULL);
     /* The current folder is where the program was started from. */

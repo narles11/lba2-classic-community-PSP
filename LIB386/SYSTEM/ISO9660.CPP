@@ -7,8 +7,18 @@
 #include <ctype.h>
 
 //──────────────────────────────────────────────────────────────────────────
+// File reads go through one block of whole sectors. A memory card answers one
+// large request about as fast as one of a single sector, and a file's bytes are
+// not contiguous in a raw image, so they cannot be read in place.
+#define ISO_BLOCK_SECTORS 28
+#define ISO_BLOCK_ALIGN 64 // what the PSP's storage driver wants for a direct transfer
+
 struct iso9660 {
     FILE *f;
+    uint8_t *block;      // start of the allocation, made on the first file read
+    uint8_t *sectors;    // the aligned block inside it
+    uint32_t blockLba;   // first sector held
+    uint32_t blockCount; // sectors held
     int sector_size; // 2352 raw or 2048 cooked
     int data_off;    // byte offset of user data within a sector
     long base;       // byte offset of logical sector 0 (container header, usually 0)
@@ -155,6 +165,8 @@ iso9660_t *iso_open_ex(const char *path, int allowContainerScan) {
         return NULL;
     }
     iso->f = f;
+    // Every read is a sector or more, so a stream buffer would only split it.
+    setvbuf(f, NULL, _IONBF, 0);
     if (fseek(f, 0, SEEK_END) == 0)
         iso->file_size = ftell(f);
 
@@ -227,6 +239,7 @@ void iso_close(iso9660_t *iso) {
         return;
     if (iso->f)
         fclose(iso->f);
+    free(iso->block);
     free(iso);
 }
 
@@ -449,6 +462,33 @@ int iso_stat(iso9660_t *iso, const char *filepath, uint32_t *out_lba, uint32_t *
 }
 
 //──────────────────────────────────────────────────────────────────────────
+// The user bytes of sector `s`, from the block, which is refilled from there with
+// up to `wanted` sectors when it does not hold it. NULL if it cannot be read.
+static const uint8_t *block_sector(iso9660_t *iso, uint32_t s, uint32_t wanted) {
+    if (s < iso->blockLba || s - iso->blockLba >= iso->blockCount) {
+        if (iso->block == NULL) {
+            iso->block = (uint8_t *)malloc(ISO_BLOCK_SECTORS * 2352 + ISO_BLOCK_ALIGN);
+            if (iso->block == NULL)
+                return NULL;
+            iso->sectors = iso->block + (ISO_BLOCK_ALIGN - (uintptr_t)iso->block % ISO_BLOCK_ALIGN);
+        }
+        if (wanted > ISO_BLOCK_SECTORS)
+            wanted = ISO_BLOCK_SECTORS;
+        iso->blockCount = 0;
+        long pos = iso->base + (long)s * iso->sector_size;
+        if (fseek(iso->f, pos, SEEK_SET) != 0)
+            return NULL;
+        size_t got = fread(iso->sectors, 1, (size_t)wanted * iso->sector_size, iso->f);
+        iso->blockLba = s;
+        // The last sector of a cut-off image counts once its user bytes are whole.
+        iso->blockCount = (uint32_t)((got + iso->sector_size - iso->data_off - 2048) / iso->sector_size);
+        if (iso->blockCount == 0)
+            return NULL;
+    }
+    return iso->sectors + (size_t)(s - iso->blockLba) * iso->sector_size + iso->data_off;
+}
+
+//──────────────────────────────────────────────────────────────────────────
 int iso_pread(iso9660_t *iso, uint32_t lba, uint32_t size, uint32_t offset,
               uint8_t *out, uint32_t n) {
     if (offset >= size)
@@ -457,12 +497,12 @@ int iso_pread(iso9660_t *iso, uint32_t lba, uint32_t size, uint32_t offset,
         n = size - offset;
 
     uint32_t done = 0;
-    uint8_t sec[2048];
     while (done < n) {
         uint32_t fileOff = offset + done;
         uint32_t s = lba + fileOff / 2048;
         uint32_t within = fileOff % 2048;
-        if (read_sector(iso, s, sec) != 0)
+        const uint8_t *sec = block_sector(iso, s, (within + (n - done) + 2047) / 2048);
+        if (sec == NULL)
             return done > 0 ? (int)done : -1;
         uint32_t take = 2048 - within;
         if (take > n - done)

@@ -440,16 +440,20 @@ void InitLanguage() {
     strcpy(string, DefFileBufferReadStringDefault("LanguageCD", TabLanguage[0]));
     FindVoiceLanguages();
 
-    /* None, or an empty LanguageCD (how a release with no voices installed says so),
-       means no voices; a 1997 lba2.cfg takes None too. Any other name speaks: a language
+    /* None means no voices; a 1997 lba2.cfg takes None too. So does an empty LanguageCD in
+       a copy without any (how a release with no voices installed says so). In a copy that
+       has them, empty is the disc's own LBA2.CFG, which the 1997 installer filled in, and
+       the first language speaks. Any other name speaks: a language
        this copy has no voices for (French voices on the US CD, from a cfg carried over),
        or a name not recognised, speaks the first language the copy has instead. */
     n = FindLanguage(string);
-    VoicesNone = (string[0] == '\0' || !strcasecmp(string, "None"));
+    VoicesNone = !strcasecmp(string, "None") || (string[0] == '\0' && VoiceLanguagesPresentCount() == 0);
     if (!VoicesNone) {
         if (n < 0) {
             n = FirstVoiceLanguage();
-            if (VoiceLanguagesPresentCount() > 0)
+            if (string[0] == '\0')
+                Log_Info("LanguageCD empty, using %s", TabLanguage[n]);
+            else if (VoiceLanguagesPresentCount() > 0)
                 Log_Warn("LanguageCD '%s' not recognised, using %s", string, TabLanguage[n]);
             else
                 Log_Warn("LanguageCD '%s' not recognised, and this copy has no voices", string);

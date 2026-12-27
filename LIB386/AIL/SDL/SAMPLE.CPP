@@ -284,6 +284,109 @@ static inline S16 ClampToS16(float sample) {
     return (S16)sample;
 }
 
+#ifdef LBA2_AIL_PSP
+/* The mixer below in whole numbers, for a processor that mixes on the same core as
+   the game: the same position, gain, fade and repeat rules, with the tests for the end
+   of the sound taken out of the inner loop. Position is an index and 16 bits of
+   fraction; gain is 12 bits. */
+template <class T, int ZERO, int SHIFT>
+static void MixRun(const T *src, int *out, int count, U32 *index, U32 *fraction, U32 step, int left, int right) {
+    U32 idx = *index, frac = *fraction;
+    for (int i = 0; i < count; i++) {
+        const int s0 = ((int)src[idx] - ZERO) << SHIFT;
+        const int s1 = ((int)src[idx + 1] - ZERO) << SHIFT;
+        const int s = s0 + ((s1 - s0) * (int)(frac >> 2) >> 14);
+        *out++ += s * left >> 12;
+        *out++ += s * right >> 12;
+        frac += step;
+        idx += frac >> 16;
+        frac &= 0xFFFF;
+    }
+    *index = idx;
+    *fraction = frac;
+}
+
+static void MixVoices(S16 *out, int numFrames) {
+    static int mix[MIX_CHUNK_FRAMES * 2];
+    memset(mix, 0, (size_t)numFrames * 2 * sizeof(int));
+    for (int v = 0; v < NUM_VOICES; v++) {
+        Voice *V = &voices[v];
+        if (!V->active || !V->data)
+            continue;
+        const int maxSamples = V->is8bit ? V->sizeBytes : (V->sizeBytes / 2);
+        const int fadeLen = 64;
+        int vol = sampleVolume * V->volume * 4096 / (127 * 127);
+        if (vol > 4096)
+            vol = 4096;
+        int left = (V->pan <= 64) ? vol : vol * (127 - V->pan) / 63;
+        int right = (V->pan >= 64) ? vol : vol * V->pan / 64;
+        if (inverseStereo) {
+            const int tmp = left;
+            left = right;
+            right = tmp;
+        }
+        U32 step = (U32)(V->stepSamples * 65536.0f + 0.5f);
+        if (step == 0)
+            step = 1;
+        U32 idx = (U32)V->posSamples;
+        U32 frac = (U32)((V->posSamples - (float)idx) * 65536.0f);
+        /* From here on the last sample or the closing fade needs care. */
+        const int plainEnd = V->repeat != 0 ? maxSamples - fadeLen : maxSamples - 1;
+        int *p = mix;
+        int frames = numFrames;
+        while (frames > 0) {
+            if ((int)idx >= maxSamples) {
+                if (V->repeat != 0 && ++V->repeatCount >= V->repeat) {
+                    V->active = false;
+                    FreeVoiceBuf(V);
+                    break;
+                }
+                idx = 0;
+                frac = 0;
+            }
+            if ((int)idx < plainEnd) {
+                U32 room = (U32)plainEnd - idx;
+                if (room > 0x7FFF)
+                    room = 0x7FFF;
+                int count = (int)(((room << 16) - frac + step - 1) / step);
+                if (count > frames)
+                    count = frames;
+                if (V->is8bit)
+                    MixRun<U8, 128, 8>(V->data, p, count, &idx, &frac, step, left, right);
+                else
+                    MixRun<S16, 0, 0>((const S16 *)V->data, p, count, &idx, &frac, step, left, right);
+                p += count * 2;
+                frames -= count;
+                continue;
+            }
+            const U32 next = (int)idx + 1 < maxSamples ? idx + 1 : idx;
+            int s0, s1;
+            if (V->is8bit) {
+                s0 = ((int)V->data[idx] - 128) << 8;
+                s1 = ((int)V->data[next] - 128) << 8;
+            } else {
+                s0 = ((const S16 *)V->data)[idx];
+                s1 = ((const S16 *)V->data)[next];
+            }
+            int s = s0 + ((s1 - s0) * (int)(frac >> 2) >> 14);
+            if (V->repeat != 0 && maxSamples - (int)idx < fadeLen)
+                s = s * (maxSamples - (int)idx) / fadeLen;
+            *p++ += s * left >> 12;
+            *p++ += s * right >> 12;
+            frames--;
+            frac += step;
+            idx += frac >> 16;
+            frac &= 0xFFFF;
+        }
+        V->posSamples = (float)idx + (float)frac / 65536.0f;
+    }
+    for (int i = 0; i < numFrames * 2; i++) {
+        const int s = mix[i];
+        out[i] = (S16)(s > 32767 ? 32767 : s < -32768 ? -32768
+                                                      : s);
+    }
+}
+#else
 static void MixVoices(S16 *out, int numFrames) {
     float mixL[MIX_CHUNK_FRAMES];
     float mixR[MIX_CHUNK_FRAMES];
@@ -355,6 +458,7 @@ static void MixVoices(S16 *out, int numFrames) {
         out[i * 2 + 1] = ClampToS16(mixR[i] * MIX_HEADROOM);
     }
 }
+#endif
 
 /* ── SDL audio callback ──────────────────────────────────────────────────── */
 
@@ -368,6 +472,14 @@ static void AILCALL SampleStreamCallback(void *userdata, AILAudioStream *stream,
     Crash_PrepareThread();
     if (samplesPaused || additional_amount <= 0)
         return;
+#ifdef LBA2_AIL_PSP
+    /* An empty queue is silence there, and mixing silence costs as much as sound. */
+    bool any = false;
+    for (int i = 0; i < NUM_VOICES && !any; i++)
+        any = voices[i].active;
+    if (!any)
+        return;
+#endif
     int bytesLeft = additional_amount;
     while (bytesLeft > 0) {
         int frames = bytesLeft / (2 * (int)sizeof(S16));
@@ -504,6 +616,30 @@ U32 PlaySample(void *buffer, S32 sizeBytes, U32 userhandle, S32 pitchbend,
     if (pitchbend <= 0)
         pitchbend = PITCHBEND_NORMAL;
 
+    /* A line of speech takes milliseconds to copy or decode, and the mixer waits for
+       the lock, so the voice's sound is ready before it is taken. */
+    void *pcm = NULL;
+    S32 pcmBytes = payloadSize;
+    const bool isAdpcm = hadWav && fmtTag == 17 && blkAlign > 0;
+    bool is8bit = false;
+    if (isAdpcm) {
+        S32 decodedSamples = 0;
+        pcm = DecodeImaAdpcm(data, payloadSize, blkAlign, &decodedSamples);
+        if (!pcm || decodedSamples <= 0) {
+            free(pcm);
+            return 0xFFFFFFFF;
+        }
+        pcmBytes = decodedSamples * 2;
+    } else {
+        pcm = malloc((size_t)payloadSize);
+        if (!pcm)
+            return 0xFFFFFFFF;
+        memcpy(pcm, data, (size_t)payloadSize);
+        is8bit = hadVoc ? vocIs8bit : (hadWav ? (wavBits == 8) : 1);
+        if (!is8bit)
+            FromLE16InPlace(pcm, (U32)payloadSize / 2); // 16-bit PCM is little-endian in the file
+    }
+
     LockVoices();
 
     int activeCount = 0;
@@ -560,35 +696,12 @@ U32 PlaySample(void *buffer, S32 sizeBytes, U32 userhandle, S32 pitchbend,
     V->active = false;
     V->simEndMs = 0;
 
-    if (hadWav && fmtTag == 17 && blkAlign > 0) {
-        S32 decodedSamples = 0;
-        S16 *pcm = DecodeImaAdpcm(data, payloadSize, blkAlign, &decodedSamples);
-        if (!pcm || decodedSamples <= 0) {
-            UnlockVoices();
-            return 0xFFFFFFFF;
-        }
-        V->ownedBuf = pcm;
-        V->data = (const U8 *)pcm;
-        V->sizeBytes = decodedSamples * 2;
-        V->is8bit = false;
-        V->sourceRateHz = wavHz;
-        V->sourceChannels = wavChannels;
-    } else {
-        void *copy = malloc((size_t)payloadSize);
-        if (!copy) {
-            UnlockVoices();
-            return 0xFFFFFFFF;
-        }
-        memcpy(copy, data, (size_t)payloadSize);
-        V->ownedBuf = copy;
-        V->data = (const U8 *)copy;
-        V->sizeBytes = payloadSize;
-        V->is8bit = hadVoc ? vocIs8bit : (hadWav ? (wavBits == 8) : 1);
-        if (!V->is8bit)
-            FromLE16InPlace(copy, (U32)payloadSize / 2); // 16-bit PCM is little-endian in the file
-        V->sourceRateHz = hadVoc ? vocHz : (hadWav ? wavHz : SAMPLE_RATE);
-        V->sourceChannels = hadWav ? wavChannels : 1;
-    }
+    V->ownedBuf = pcm;
+    V->data = (const U8 *)pcm;
+    V->sizeBytes = pcmBytes;
+    V->is8bit = is8bit;
+    V->sourceRateHz = hadVoc ? vocHz : (hadWav ? wavHz : SAMPLE_RATE);
+    V->sourceChannels = hadWav ? wavChannels : 1;
 
     V->posSamples = 0;
     {
