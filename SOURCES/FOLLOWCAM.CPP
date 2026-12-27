@@ -2070,7 +2070,12 @@ static const T_SETTING FollowCamSettings[] = {
  * so its players' files hold its defaults as if chosen; marker 1 moves those
  * still at them to the defaults the Auto camera has had since. */
 #define FOLLOW_CAM_DEFAULTS_MARKER "FollowCamDefaults"
+#ifdef PSP
+/* Marker 2: a file from before it may hold the Auto camera a test run switched on. */
+#define FOLLOW_CAM_DEFAULTS_VERSION 2
+#else
 #define FOLLOW_CAM_DEFAULTS_VERSION 1
+#endif
 
 static const T_SETTING_DEFAULT_MOVE FollowCamDefaultMoves[] = {
     {"FollowCamWorldAnchor", 0, 1},
@@ -2081,6 +2086,10 @@ static const T_SETTING_DEFAULT_MOVE FollowCamDefaultMoves[] = {
 void FollowCam_ReadConfig(void) {
     S32 moved;
 
+#ifdef PSP
+    if (DefFileBufferReadValueDefault(FOLLOW_CAM_DEFAULTS_MARKER, 0) < FOLLOW_CAM_DEFAULTS_VERSION)
+        FollowCamera = FALSE;
+#endif
     Settings_ReadConfig(FollowCamSettings, FOLLOW_CAM_SETTING_COUNT);
     moved = Settings_MoveDefaults(FollowCamSettings, FOLLOW_CAM_SETTING_COUNT, FOLLOW_CAM_DEFAULTS_MARKER,
                                   FOLLOW_CAM_DEFAULTS_VERSION, FollowCamDefaultMoves,

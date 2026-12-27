@@ -5,3 +5,5 @@
 walk.cfg
 --game-dir
 data
+--user-dir
+test-user

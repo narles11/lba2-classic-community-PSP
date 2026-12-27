@@ -13,3 +13,5 @@ run.cfg
 --exit
 --game-dir
 data
+--user-dir
+test-user

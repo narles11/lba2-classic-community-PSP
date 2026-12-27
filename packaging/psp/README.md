@@ -53,7 +53,7 @@ Hold R while the game starts:
 - Circle: the same in the original 4:3 shape.
 - Triangle: walk around with the follow camera at 480x272.
 
-Results are written to `engine-test.txt` in the same folder, with the processor time sound used on the last line.
+These runs keep their own settings and saves in `LBA2ENG/test-user`, apart from the game's. Results are written to `engine-test.txt` in the same folder, with the processor time sound used on the last line.
 
 ## Pushing to `main`
 
