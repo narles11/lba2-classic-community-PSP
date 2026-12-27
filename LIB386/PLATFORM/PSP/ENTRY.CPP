@@ -13,6 +13,8 @@
 
 int Lba2Main(int argc, char *argv[]);
 
+extern "C" bool g_pspVsync;
+
 PSP_MODULE_INFO("LBA2ENG", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
 PSP_MAIN_THREAD_STACK_SIZE_KB(512);
@@ -65,14 +67,22 @@ static void ReportSound() {}
 namespace {
 char s_line[1024];
 char *s_args[48];
+int s_exitCallback = -1;
+
+/* HOME asks the game to quit, as closing a window does elsewhere, so that its settings are
+   written. A game that is not listening, in the middle of a load, is stopped after a wait. */
+const unsigned LEAVE_WAIT_US = 6000000;
+volatile bool s_leave = false;
 
 int ExitCallback(int, int, void *) {
-    ReportSound();
+    s_leave = true;
+    sceKernelDelayThread(LEAVE_WAIT_US);
     sceKernelExitGame();
     return 0;
 }
 int CallbackThread(SceSize, void *) {
     const int id = sceKernelCreateCallback("exit", ExitCallback, NULL);
+    s_exitCallback = id;
     sceKernelRegisterExitCallback(id);
     sceKernelSleepThreadCB();
     return 0;
@@ -90,16 +100,46 @@ unsigned TimedLoop() {
 
 } // namespace
 
-/* The one place buttons are read. PSP_FAKE_PAD plays a fixed sequence, for an
-   emulator run with nobody at the controls: Square at the start menu, then forward. */
-extern "C" bool g_pspVsync = false;
+/* The one place buttons are read. PSP_FAKE_PAD plays pad.txt instead, for an emulator
+   run with nobody at the controls: a line is a start and an end in milliseconds and the
+   buttons held between them, in hexadecimal; 80000000 stops there and 40000000 is HOME. */
+bool g_pspVsync = false;
+
+/* True once, after HOME and the player's yes. */
+extern "C" bool PspTakeQuit(void) {
+    static bool taken = false;
+    if (!s_leave || taken)
+        return false;
+    taken = true;
+    return true;
+}
 
 extern "C" void PspReadPad(SceCtrlData *pad) {
     sceCtrlPeekBufferPositive(pad, 1);
 #ifdef PSP_FAKE_PAD
-    const unsigned second = sceKernelGetSystemTimeLow() / 1000000;
+    static unsigned script[256][3];
+    static int count = -1;
+    if (count < 0) {
+        count = 0;
+        if (FILE *file = fopen("pad.txt", "r")) {
+            while (count < 256 && fscanf(file, "%u %u %x", &script[count][0], &script[count][1], &script[count][2]) == 3)
+                count++;
+            fclose(file);
+        }
+    }
+    const unsigned now = (sceKernelGetSystemTimeLow() - s_started) / 1000;
     pad->Lx = pad->Ly = 128;
-    pad->Buttons = second >= 2 && second < 4 ? PSP_FAKE_PAD : second > 6 ? PSP_CTRL_UP : 0;
+    pad->Buttons = 0;
+    for (int i = 0; i < count; i++)
+        if (now >= script[i][0] && now < script[i][1])
+            pad->Buttons |= script[i][2];
+    static bool left = false;
+    if ((pad->Buttons & 0x40000000) && !left) {
+        left = true;
+        sceKernelNotifyCallback(s_exitCallback, 0);
+    }
+    if (pad->Buttons & 0x80000000) // holds the picture for a screenshot
+        sceKernelSleepThread();
 #endif
 }
 
@@ -118,7 +158,7 @@ unsigned WaitButton(unsigned wanted) {
 }
 
 void Finished() {
-    if (!s_timing)
+    if (!s_timing || s_leave)
         return;
     pspDebugScreenInit();
     pspDebugScreenPrintf("\n\n  The timing test is finished.\n\n"
@@ -128,15 +168,22 @@ void Finished() {
 }
 
 /* A PSP program gets no command line. args.txt beside it, one argument per line,
-   is for testing in an emulator; otherwise the player picks one of three. */
+   is for testing in an emulator. Otherwise the game starts, or the test menu when R is
+   held. */
 int ReadArguments(char *program) {
     int count = 0;
     s_args[count++] = program;
     const char *name = "args.txt";
     FILE *file = fopen(name, "r");
-    if (!file) {
+    SceCtrlData pad;
+    PspReadPad(&pad);
+    if (!file && !(pad.Buttons & PSP_CTRL_RTRIGGER)) {
+        g_pspVsync = true;
+        name = "game.txt";
+        file = fopen(name, "r");
+    } else if (!file) {
         pspDebugScreenInit();
-        pspDebugScreenPrintf("\n\n  LBA2 port, test 8: sound and widescreen\n\n\n"
+        pspDebugScreenPrintf("\n\n  LBA2 port, test 9: test menu\n\n\n"
                              "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
                              "  Square    Walk around, widescreen\n\n"
                              "  Circle    Walk around, original 4:3 picture\n\n"
@@ -159,7 +206,7 @@ int ReadArguments(char *program) {
             s_args[count++] = p;
     }
     if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
-        fprintf(out, "LBA2 port test 8, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
+        fprintf(out, "LBA2 port test 9, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
                 name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
         fclose(out);
     }

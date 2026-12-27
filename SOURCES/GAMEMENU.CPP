@@ -247,15 +247,21 @@ static S32 s_menuMarkRow = -1;
 // Controller submenu: split keyboard remap and gamepad remap under one parent
 // so adding the pad doesn't clutter the top-level Options screen.
 U16 ControllerMenu[] = {
-    0,   // selected
-    3,   // nb entries
+    0, // selected
+#ifdef PSP
+    2, // nb entries
+#else
+    3, // nb entries
+#endif
     260, // y center
     0,   // .dia num
 
     0,
     26, // menu precedent
+#ifndef PSP
     0,
     14, // Configuration Clavier (existing keyboard remap screen)
+#endif
     0,
     MENU_ID_GAMEPAD_CONFIG,
 };
@@ -1692,7 +1698,9 @@ S32 ChoosePlayerName(S32 mess, S32 flagflip, S32 flagnew) {
     //      ptrlist = (char**)Malloc( MAX_PLAYER * sizeof(char*) ) ;
 
     listplayername = (char *)BufSpeak;
-    ptrlist = (char **)(BufSpeak + MAX_PLAYER * (MAX_SIZE_PLAYER_NAME + 1));
+    /* The names end at an odd offset, and some processors fault on a pointer
+     * stored off its own alignment, so the list starts at the next multiple. */
+    ptrlist = (char **)(BufSpeak + (MAX_PLAYER * (MAX_SIZE_PLAYER_NAME + 1) + sizeof(char *) - 1) / sizeof(char *) * sizeof(char *));
 
     /*      if( !listplayername OR !ptrlist )
         {
@@ -3726,6 +3734,9 @@ S32 GereDisplayMenu(void) {
        devices (Android phones/TVs) where windowed mode does not exist, leaving
        the rows above it. nb_entries 7 = full menu, 6 = hide Fullscreen. */
     DisplayMenu[1] = Window_SupportsWindowedMode() ? 7 : 6;
+#ifdef PSP
+    DisplayMenu[1] = 5; // Scaling goes too: the graphics chip always shrinks the picture smoothly
+#endif
 
     CopyScreen(Screen, Log);
     BoxStaticAdd(0, 0, ModeDesiredX - 1, ModeDesiredY - 1);

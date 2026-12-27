@@ -164,7 +164,12 @@ S32 Bindings_HasMenuButtons(void) { return s_menuButtons; }
 S32 Bindings_EastConfirms(void) { return s_eastConfirms; }
 
 U32 Bindings_PadConfirm(void) {
+#ifdef PSP
+    // Cross confirms in the console's own menus outside Japan, where the disc was sold.
+    return s_menuButtons && s_eastConfirms ? K_GAMEPAD_B : K_GAMEPAD_A;
+#else
     return s_menuButtons && (s_eastConfirms || s_modalCircle) ? K_GAMEPAD_B : K_GAMEPAD_A;
+#endif
 }
 U32 Bindings_PadBack(void) { return Bindings_PadConfirm() == K_GAMEPAD_A ? K_GAMEPAD_B : K_GAMEPAD_A; }
 

@@ -16,6 +16,7 @@
 
 extern "C" void PspReadPad(SceCtrlData *pad);
 extern "C" bool g_pspVsync; /* off only while the timing test measures */
+extern "C" bool PspTakeQuit(void);
 /* How long the GE took, for the timing report; the game does not wait for it. */
 extern "C" {
 volatile unsigned g_pspGeTime = 0, g_pspGeCount = 0;
@@ -58,6 +59,7 @@ const uint32_t FRAME_MAX = 848 * 480;
 volatile int s_shown = 1, s_waiting = -1, s_drawing = 0;
 volatile unsigned s_started = 0;
 volatile bool s_busy = false;
+bool s_vsync = true;
 
 void *BufferOffset(int index) { return (void *)(uintptr_t)(index * BUFFER_BYTES); }
 
@@ -155,9 +157,11 @@ bool Size(int32_t *width, int32_t *height) {
     *height = (int32_t)s_height;
     return true;
 }
+/* The largest frame Present shrinks onto the 480x272 screen, and its shape: the engine
+   offers the player what fits a display, and starts in the widest. */
 bool DisplaySize(uint32_t *width, uint32_t *height) {
-    *width = 480;
-    *height = 272;
+    *width = 848;
+    *height = 480;
     return true;
 }
 void Coordinates(int32_t x, int32_t y, int32_t *sx, int32_t *sy) {
@@ -215,6 +219,8 @@ void DrawStrip(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, 
     sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
 }
 
+void SetVSync(bool enabled) { s_vsync = enabled; }
+
 bool Present(const PlatformFrame *frame) {
     if (!frame || !s_created || frame->width != s_width || frame->height != s_height)
         return Fail("Indexed frame does not match PSP presentation surface");
@@ -227,7 +233,7 @@ bool Present(const PlatformFrame *frame) {
     while (s_busy)
         sceKernelDelayThread(50);
     /* One frame ahead of the screen is enough: this is what holds the game to 60. */
-    while (g_pspVsync && s_waiting >= 0)
+    while (g_pspVsync && s_vsync && s_waiting >= 0)
         sceDisplayWaitVblankStart();
     s_drawing = FreeBuffer();
 
@@ -274,8 +280,12 @@ bool Present(const PlatformFrame *frame) {
 }
 bool Poll(PlatformEvent *event) {
     if (!event)
-        Fail("PSP platform event output is missing");
-    return false;
+        return Fail("PSP platform event output is missing");
+    if (!PspTakeQuit())
+        return false;
+    memset(event, 0, sizeof(*event));
+    event->type = PLATFORM_EVENT_QUIT;
+    return true;
 }
 const uint8_t *Keyboard() { return s_keyboard; }
 uint32_t Keycode(int32_t, uint16_t) {
@@ -448,7 +458,7 @@ PlatformInterface Interface() {
     api.window.set_fullscreen = Fullscreen;
     api.window.get_fullscreen = RequestedFullscreen;
     api.window.is_fullscreen = ActualFullscreen;
-    api.window.set_vsync = DeviceMode;
+    api.window.set_vsync = SetVSync;
     api.window.set_present_filter = PresentFilter;
     api.window.set_relative_mouse = DeviceMode;
     api.window.set_mouse_grab = DeviceMode;

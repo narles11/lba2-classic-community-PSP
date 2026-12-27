@@ -2,9 +2,9 @@
 //
 // WriteConfigFile rewrites ~30 keys per save. Without batching, each
 // DefFileBufferWriteString does its own fsync + atomic rename -- correct but
-// slow. Begin/EndBatch redirect the per-key writes to a private ".saving"
-// working temp (ordinary buffered writes) and commit the whole batch with a
-// single fsync + atomic rename at the end.
+// slow. Begin/EndBatch make the per-key writes in memory, write a ".saving"
+// working temp once at the end, and commit the whole batch with a
+// single fsync + atomic rename.
 //
 // What must hold:
 //   - all keys land, and unrelated pre-existing keys are preserved (merge);
@@ -100,7 +100,7 @@ int main() {
 
     // ── Test 2: the destination keeps OLD content until EndBatch ────────────
     // The crash-safety guarantee: while the batch is in flight the live cfg is
-    // never touched -- all writes go to the working temp. A crash mid-batch
+    // never touched -- all writes stay in memory. A crash mid-batch
     // therefore leaves the old complete config in place.
     {
         const std::string oldContent = "Language: French\r\nShadow: 0\r\n";
@@ -115,7 +115,7 @@ int main() {
 
         // Mid-batch: the real file still reads as the complete old config.
         CHECK(ReadFile(path) == oldContent);
-        CHECK(Exists(kTempPath)); // work-in-progress lives in the temp
+        CHECK(!Exists(kTempPath)); // nothing is written before End
 
         CHECK(DefFileBufferEndBatch() == TRUE);
 
