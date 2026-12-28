@@ -1,6 +1,6 @@
 # PSP port (in progress)
 
-A test build for a real PSP. Sound effects, music and voices play. Saving, loading and the options menus work. There is no video yet.
+A test build for a real PSP. Sound effects, music and voices play. Saving, loading, the options menus and the movies work.
 
 ## Build
 
@@ -9,7 +9,7 @@ Needs the [pspdev](https://github.com/pspdev/pspdev) toolchain, with `PSPDEV` se
 ```sh
 cmake -B build-psp -DCMAKE_TOOLCHAIN_FILE="$PSPDEV/psp/share/pspdev.cmake" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPLATFORM_BACKEND=null -DSOUND_BACKEND=psp \
-  -DMVIDEO_BACKEND=null -DGPURENDERER=OFF -DENABLE_ASM=OFF -DLBA2_BUILD_TESTS=OFF \
+  -DMVIDEO_BACKEND=smacker -DGPURENDERER=OFF -DENABLE_ASM=OFF -DLBA2_BUILD_TESTS=OFF \
   -DLBA2_BUILD_ASM_EQUIV_TESTS=OFF -DLBA2_LINK_STATIC=ON -DLBA2_GAMEPAD_STICK_LAYOUT=ON
 cmake --build build-psp -j
 ```
@@ -20,7 +20,7 @@ The program is `build-psp/SOURCES/EBOOT.PBP`.
 
 1. Make a folder `PSP/GAME/LBA2ENG` on the PSP.
 2. Copy `EBOOT.PBP` and the `.cfg` and `.txt` files from this folder into it.
-3. Make a folder `LBA2ENG/data` and put the disc image (`.bin` and `.cue`) from your own copy of the game in it. The extracted `.HQR`, `.ILE` and `.OBL` files also work, with `MUSIC` and `VOX` folders beside them for music and voices. A disc image whose cue names a separate `LBA2.OGG` needs that file too, for one of the music tracks; without it that track is silent. Game files are not included here and must never be committed.
+3. Make a folder `LBA2ENG/data` and put the disc image (`.bin` and `.cue`) from your own copy of the game in it. The extracted `.HQR`, `.ILE` and `.OBL` files also work, with `MUSIC`, `VOX` and `VIDEO` folders beside them for music, voices and movies. A disc image whose cue names a separate `LBA2.OGG` needs that file too, for one of the music tracks; without it that track is silent. Game files are not included here and must never be committed.
 
 ## Play
 
@@ -33,11 +33,11 @@ The game starts at its own title menu, in widescreen. In the menus, Cross confir
 | Square | the current behaviour's action |
 | Triangle | inventory |
 | Circle | dodge |
-| L (hold) | choose a behaviour |
+| L (tap) | recentre the camera behind Twinsen |
+| L (hold) | choose a behaviour; let go once you have picked |
 | R | throw the weapon |
 | Start | menu, with saving and loading |
-| Select (tap) | recentre the camera behind Twinsen |
-| Select (hold) | holomap, once Twinsen has it |
+| Select | holomap, once Twinsen has it |
 
 - Widescreen (848x480, shrunk to fill the screen) or the original 4:3 shape (640x480, with black bars): Options Menu, Display, Resolution.
 - Follow camera: Options Menu, Advanced options, Camera. It is off by default and still too slow to play with.

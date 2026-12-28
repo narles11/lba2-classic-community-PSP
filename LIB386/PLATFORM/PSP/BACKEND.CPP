@@ -20,6 +20,9 @@ extern "C" bool PspTakeQuit(void);
 /* How long the GE took, for the timing report; the game does not wait for it. */
 extern "C" {
 volatile unsigned g_pspGeTime = 0, g_pspGeCount = 0;
+/* A 320x200 movie picture to show instead of the game's frame, with the frame's palette;
+   NULL when none plays. */
+const uint8_t *g_pspMovie = NULL;
 }
 
 namespace {
@@ -53,6 +56,7 @@ const int BUFFERS = 3;
 /* The frame the GE reads sits after the screen buffers, in the memory it reads fastest. */
 const int FRAME_OFFSET = BUFFERS * BUFFER_BYTES;
 const uint32_t FRAME_MAX = 848 * 480;
+const uint32_t MOVIE_WIDTH = 320, MOVIE_HEIGHT = 200;
 
 /* One buffer is on screen, one may wait for the next refresh, and one is drawn into. The
    finish and refresh interrupts move a buffer along, so the game never waits for either. */
@@ -221,10 +225,29 @@ void DrawStrip(const uint8_t *pixels, uint32_t pitch, uint32_t x0, uint32_t x1, 
 
 void SetVSync(bool enabled) { s_vsync = enabled; }
 
+/* A movie's picture into the GE's copy. The GE enlarges it, and blends the last column
+   and row with what lies past them: the same again, not the next row or an old frame. */
+void CopyMovie(uint8_t *copy, uint32_t pitch, const PlatformFrame *frame) {
+    for (uint32_t y = 0; y <= frame->height; ++y) {
+        const uint32_t from = y < frame->height ? y : y - 1;
+        memcpy(copy, frame->pixels + from * frame->pitch, frame->width);
+        copy[frame->width] = copy[frame->width - 1];
+        copy += pitch;
+    }
+}
+
 bool Present(const PlatformFrame *frame) {
     if (!frame || !s_created || frame->width != s_width || frame->height != s_height)
         return Fail("Indexed frame does not match PSP presentation surface");
-    const uint32_t pitch = (frame->width + 15) & ~15u;
+    PlatformFrame movie;
+    if (g_pspMovie) {
+        movie = *frame;
+        movie.pixels = g_pspMovie;
+        movie.width = movie.pitch = MOVIE_WIDTH;
+        movie.height = MOVIE_HEIGHT;
+        frame = &movie;
+    }
+    const uint32_t pitch = g_pspMovie ? MOVIE_WIDTH + 16 : (frame->width + 15) & ~15u;
     if (pitch * frame->height > FRAME_MAX)
         return Fail("Frame is too large for the PSP presentation copy");
 
@@ -238,7 +261,9 @@ bool Present(const PlatformFrame *frame) {
     s_drawing = FreeBuffer();
 
     uint8_t *copy = (uint8_t *)sceGeEdramGetAddr() + FRAME_OFFSET;
-    if (frame->pitch == pitch) {
+    if (g_pspMovie) {
+        CopyMovie(copy, pitch, frame);
+    } else if (frame->pitch == pitch) {
         sceKernelDcacheWritebackAll();
         sceDmacMemcpy(copy, frame->pixels, pitch * frame->height);
     } else {
@@ -251,7 +276,8 @@ bool Present(const PlatformFrame *frame) {
     }
     sceKernelDcacheWritebackAll();
 
-    /* Keep 4:3 for a 640x480 frame; 848x480 and 480x272 fill the screen. */
+    /* Keep 4:3 for a 640x480 frame and a movie its own shape; 848x480 and 480x272 fill
+       the screen. */
     const float scaleY = 272.0f / (float)frame->height;
     float scaleX = scaleY;
     if ((float)frame->width * scaleX > 480.0f)

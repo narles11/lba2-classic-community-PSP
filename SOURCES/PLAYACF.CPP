@@ -51,6 +51,14 @@ int VideoLogIsEnabled(void) {
 #include "CONSOLE/CONSOLE.H"
 #endif
 
+#if defined(PSP) && defined(USE_MVIDEO_SMACKER)
+extern "C" {
+unsigned sceKernelGetSystemTimeLow(void);
+/* The picture the PSP backend enlarges on its graphics chip in place of Log. */
+extern const U8 *g_pspMovie;
+}
+#endif
+
 char PathAcf[ADELINE_MAX_PATH];
 
 char *ListAcf;
@@ -93,11 +101,12 @@ void InitAcf(void) {
 
     GetMoviePath(PathAcf, ADELINE_MAX_PATH, VIDEO_HQR_NAME);
     if (!ExistsFileOrDir(PathAcf)) {
-#if defined(DEMO) || defined(USE_MVIDEO_NULL)
+#if defined(DEMO) || defined(USE_MVIDEO_NULL) || defined(PSP)
         /* The demo install ships no video/ -- retail's bank alone is bigger
-           than the whole demo. Run without cutscenes rather than refusing to
+           than the whole demo, and a PSP's memory stick may have been given
+           the game without it. Run without cutscenes rather than refusing to
            boot; PlayAcf() below no-ops while PathAcf is empty. */
-        Log_Warn("no %s: the demo runs without cutscenes", VIDEO_HQR_NAME);
+        Log_Warn("no %s: the game runs without cutscenes", VIDEO_HQR_NAME);
         PathAcf[0] = '\0';
 #else
         TheEndCheckFile(PathAcf);
@@ -330,12 +339,14 @@ static S32 LayOutMovie(T_MOVIE_RECT *rect) {
     if (rect->log == (U8 *)Log && rect->screenW == ModeDesiredX && rect->screenH == ModeDesiredY)
         return FALSE;
 
-    S32 x0, y0;
+    int dstW, dstH, x0, y0;
     rect->log = (U8 *)Log;
     rect->screenW = ModeDesiredX;
     rect->screenH = ModeDesiredY;
-    Video_ComputeCineRect((S32)ModeDesiredX, (S32)ModeDesiredY, VideoFullScreen,
-                          &rect->dstW, &rect->dstH, &x0, &y0);
+    Video_ComputeCineRect((int)ModeDesiredX, (int)ModeDesiredY, VideoFullScreen,
+                          &dstW, &dstH, &x0, &y0);
+    rect->dstW = dstW;
+    rect->dstH = dstH;
     memset(Log, 0, (size_t)ModeDesiredX * (size_t)ModeDesiredY);
     /* (under a GPU renderer the present shows the target through Log's
        index 0, and this picture's black would show the last 3D frame:
@@ -349,7 +360,13 @@ static S32 LayOutMovie(T_MOVIE_RECT *rect) {
 
 /* The movie's current frame into Log, and its palette. */
 static void DrawMovieFrame(smk smkObject, const T_MOVIE_RECT *rect, U8 **pal) {
+#ifdef PSP
+    /* Log stays black: enlarging the picture there costs more than decoding it. */
+    g_pspMovie = smk_get_video(smkObject);
+    *pal = (U8 *)smk_get_palette(smkObject);
+#else
     ReadNextVideoFrame(smkObject, rect->origin, rect->screenW, rect->dstW, rect->dstH, pal);
+#endif
     if (*pal) {
         // The video is on screen with its own palette; clear FlagBlackPal so
         // the engine state matches (SetBlackPal at entry left it TRUE). The
@@ -497,7 +514,15 @@ S32 PlayAcf(const char *name) {
         if (!smkObject) {
             if (VideoLogIsEnabled())
                 Log_Info("[VIDEO] PlayAcf: video source failed for index %d", (int)n);
+#ifdef PSP
+            /* There is no disc to ask for: the game goes on as if skipped. */
+            Log_Error("Video '%s' could not be opened", name);
+            HQ_ResumeSamples();
+            s_playacf_playing = 0;
+            return 0;
+#else
             TheEnd(PROGRAM_OK, MessageNoCD);
+#endif
         }
 
         SetBlackPal();
@@ -587,7 +612,14 @@ S32 PlayAcf(const char *name) {
      * Formula: ~2s for long videos (60+ fps), ~1s for medium (30+), ~0.5s for short; avoids
      * underrun at start while not delaying playback too much on brief clips. */
         unsigned long prebufFrames = 0;
-        if (decodeOk && numTracks > 0 && f > 8u) {
+#ifdef PSP
+        /* The films carry their first second of sound in frame 0, so the stream
+           runs that far ahead without decoding frames only to throw them away. */
+        const bool prefill = false;
+#else
+        const bool prefill = true;
+#endif
+        if (prefill && decodeOk && numTracks > 0 && f > 8u) {
             prebufFrames = (f > 60u) ? 30u : (f > 30u) ? 25u
                                          : (f > 15u)   ? 15u
                                                        : (unsigned long)(f / 2);
@@ -617,6 +649,9 @@ S32 PlayAcf(const char *name) {
         int everFocused = 0; // set once the window is focused; a never-focused run
                              // (e.g. a headless capture) then never freezes
         U32 freezeStart = 0; // clock reading when the freeze began
+#ifdef PSP
+        unsigned decoded = 0, decodeTotal = 0, decodeMost = 0, late = 0;
+#endif
         if (!decodeOk) {
             Log_Error("Video '%s': unable to read initial frames", name);
             goto fin_play;
@@ -630,7 +665,12 @@ S32 PlayAcf(const char *name) {
             LayOutMovie(&rect);
             DrawMovieFrame(smkObject, &rect, &pal);
 
+#ifdef PSP
+            /* Presents without copying a Log that has not changed. */
+            BoxStaticAdd(0, 0, c ? 0 : (S32)(ModeDesiredX - 1), c ? 0 : (S32)(ModeDesiredY - 1));
+#else
             BoxStaticAdd(0, 0, (S32)(ModeDesiredX - 1), (S32)(ModeDesiredY - 1));
+#endif
             BoxUpdate();
 
             /* Harness one-shot capture — saves a frame past the cinematic's
@@ -717,8 +757,13 @@ S32 PlayAcf(const char *name) {
                     videoFrozen = 0;
                 }
                 now = Timer_ClockSource();
-                if (now >= nextAt)
+                if (now >= nextAt) {
+#ifdef PSP
+                    if (now > nextAt + 10)
+                        late++;
+#endif
                     break;
+                }
                 /* Nothing else moves a pinned clock in here: the tick advance is in
                    MainLoop, which this loop is not, and the frame was presented before
                    the wait rather than inside it. So the wait mints the step it is
@@ -738,10 +783,20 @@ S32 PlayAcf(const char *name) {
                     g_platform.system.delay_ms(1); /* avoid busy-spin, re-check input each time */
             }
 
+#ifdef PSP
+            const unsigned decodeStart = sceKernelGetSystemTimeLow();
+#endif
             if (smk_next(smkObject) == SMK_ERROR) {
                 Log_Error("Video '%s': unable to read frame %lu", name, c + 1);
                 goto fin_play;
             }
+#ifdef PSP
+            const unsigned decodeUs = sceKernelGetSystemTimeLow() - decodeStart;
+            decodeTotal += decodeUs;
+            if (decodeUs > decodeMost)
+                decodeMost = decodeUs;
+            decoded++;
+#endif
         }
 
     fin_play:
@@ -753,7 +808,9 @@ S32 PlayAcf(const char *name) {
         U8 lastFramePal[768];
         memcpy(lastFramePal, pal ? pal : PtrPal, sizeof(lastFramePal));
 
+#ifndef PSP
         smk_close(smkObject);
+#endif
 
         /* Original contract: fade the video out to black and leave the screen black,
            so the scene load stays hidden and the caller's fade-in (FlagFade) reveals
@@ -762,6 +819,13 @@ S32 PlayAcf(const char *name) {
            every LM_PLAY_ACF / TM_PLAY_ACF / menu-FMV caller and flashed the scene one
            frame before the fade-in (#404). */
         FadeToBlack(lastFramePal);
+#ifdef PSP
+        /* The fade shows the picture where it was decoded. */
+        g_pspMovie = NULL;
+        smk_close(smkObject);
+        Log_Info("[VIDEO] %s: %u frames, decoding %u us each, longest %u us, %u late", name, decoded,
+                 decoded ? decodeTotal / decoded : 0, decodeMost, late);
+#endif
         Cls();
         BoxStaticFullflip();
         SetBlackPal();
