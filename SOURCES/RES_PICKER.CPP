@@ -54,6 +54,22 @@ extern "C" const char kPickerMsgNoPicker[] =
     "or set the LBA2_GAME_DIR environment variable.\n\n"
     "See README.txt for setup help.";
 
+#ifdef PSP
+extern "C" const char kPickerMsgPspData[] =
+    "You need your own copy of Little Big Adventure 2 (Twinsen's\n"
+    "Odyssey). No game files come with this program.\n\n"
+    "1. Make a folder called data next to EBOOT.PBP.\n"
+    "2. Put the .bin and .cue files of your own game disc in it.\n"
+    "3. Start the game again.\n\n"
+    "README.txt has more help.";
+
+extern "C" const char kPickerMsgPspIncomplete[] =
+    "The data folder has part of the game, but not all of it.\n"
+    "Copy the game files again from your own copy. With a disc image,\n"
+    "check that both the .bin and the .cue were copied completely.\n\n"
+    "The file user/adeline.log lists what is missing.";
+#endif
+
 extern "C" const char kPickerMsgAndroidData[] =
     "Little Big Adventure 2 game data wasn't found.\n\n"
     "Copy " PICKER_DATA_SET " to:\n"
@@ -193,6 +209,12 @@ void ShowAndroidNoAccessMessage(void) {
 } // namespace
 
 extern "C" bool PromptForResDir(char *outPath, U16 outMax) {
+#ifdef PSP
+    /* A PSP has no folder to pick: the data has one place, beside the program. */
+    Log_Error("RES_PICKER: no game files in the data folder");
+    g_platform.host.message_box(PLATFORM_MESSAGE_INFORMATION, "Game files not found", kPickerMsgPspData);
+    return false;
+#endif
     /* Android has no usable folder picker: SDL's file dialog there returns
      * content:// document URIs, not filesystem paths IsValidResourceDir can
      * probe. So instead of browsing, tell the user where to copy their data

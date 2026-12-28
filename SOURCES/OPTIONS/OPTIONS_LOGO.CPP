@@ -341,6 +341,9 @@ static bool BuildPaths(Field &F, const Path *paths, int n) {
 } // namespace
 
 bool Logo_Ready(void) {
+#ifdef LBA2_NO_TITLE_LOGO
+    return false;
+#else
     static const Path kLogo[2] = {{LOGO_PATH(LOGO_LBA2_PATH0)}, {LOGO_PATH(LOGO_LBA2_PATH1)}};
     static const Path kCc[2] = {{LOGO_PATH(LOGO_CC_PATH0)}, {LOGO_PATH(LOGO_CC_PATH1)}};
     if (!s_tried) {
@@ -348,6 +351,7 @@ bool Logo_Ready(void) {
         s_ready = BuildPaths(s_logo, kLogo, 2) && BuildPaths(s_cc[0], &kCc[0], 1) && BuildPaths(s_cc[1], &kCc[1], 1);
     }
     return s_ready;
+#endif
 }
 
 float Logo_Aspect(void) { return INK_W / INK_H; }

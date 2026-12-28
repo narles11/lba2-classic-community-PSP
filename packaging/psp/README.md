@@ -1,6 +1,6 @@
-# PSP port (in progress)
+# PSP port
 
-A test build for a real PSP. Sound effects, music and voices play. Saving, loading, the options menus and the movies work.
+For a PSP with custom firmware and 64 MB of memory. Tested on a PSP Go with firmware 6.61. Sound effects, music and voices play. Saving, loading, the options menus and the movies work.
 
 ## Build
 
@@ -16,10 +16,20 @@ cmake --build build-psp -j
 
 The program is `build-psp/SOURCES/EBOOT.PBP`.
 
+## Package
+
+A download for other people leaves out the menu's LBA 2 logo, which is 2.21's (see [assets/logo/README.md](../../assets/logo/README.md)), and the test menu's files. Configure with the options above plus `-DLBA2_TITLE_LOGO=OFF`, build, then:
+
+```sh
+packaging/psp/package.sh build-psp lba2-psp.zip
+```
+
+`-DLBA2_PSP_VERSION` sets the version the log and the package's help give. `ICON0.PNG` is drawn by `make_icon.py` and holds nothing from the game.
+
 ## Install
 
 1. Make a folder `PSP/GAME/LBA2ENG` on the PSP.
-2. Copy `EBOOT.PBP` and the `.cfg` and `.txt` files from this folder into it.
+2. Copy `EBOOT.PBP` into it. For the test menu, copy the `.cfg` and `.txt` files from this folder too.
 3. Make a folder `LBA2ENG/data` and put the disc image (`.bin` and `.cue`) from your own copy of the game in it. The extracted `.HQR`, `.ILE` and `.OBL` files also work, with `MUSIC`, `VOX` and `VIDEO` folders beside them for music, voices and movies. A disc image whose cue names a separate `LBA2.OGG` needs that file too, for one of the music tracks; without it that track is silent. Game files are not included here and must never be committed.
 
 ## Play
@@ -47,7 +57,7 @@ HOME quits and keeps the settings. A save needs the game's own Save Game. Saves,
 
 ## Test menu
 
-Hold R while the game starts:
+With this folder's `.cfg` and `.txt` files installed, hold R while the game starts:
 
 - Cross: timing test, without sound. It walks through fixed scenes by itself and needs no buttons.
 - Square: walk around the town in widescreen.

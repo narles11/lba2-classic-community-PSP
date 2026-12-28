@@ -2759,6 +2759,9 @@ int Lba2Main(int argc, char *argv[]) {
        flows through the same fatal surface as every other error — non-zero exit
        plus the native dialog in TheEndInfo for terminal-less launches. */
     if (AssetPreflight() > 0) {
+#ifdef PSP
+        g_platform.host.message_box(PLATFORM_MESSAGE_ERROR, "Some game files are missing", kPickerMsgPspIncomplete);
+#endif
         /* Every required file can be present and unreadable: on Android the game
            data lives on shared storage, and without all-files access the engine
            sees an empty folder. Telling that player their data is missing sends

@@ -37,6 +37,10 @@ bool PromptForResDir(char *outPath, U16 outMax);
 extern const char kPickerMsgDataNotFound[];
 extern const char kPickerMsgInvalidPick[];
 extern const char kPickerMsgNoPicker[];
+#ifdef PSP
+extern const char kPickerMsgPspData[];
+extern const char kPickerMsgPspIncomplete[];
+#endif
 extern const char kPickerMsgAndroidData[];
 extern const char kPickerMsgAndroidNoAccess[];
 

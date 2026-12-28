@@ -42,7 +42,12 @@ extern "C" size_t PspLargestFree(void) {
 
 namespace {
 const char *const RESULTS = "engine-test.txt";
+bool s_testing = false;
+char s_gameDir[] = "--game-dir", s_dataFolder[] = "data";
 unsigned s_started = 0;
+/* The engine's memory plan needs PspHeapSize(); without the 64 MB mode, or on a 32 MB
+   PSP-1000, far less is free. */
+const size_t NEEDED_FREE = 36u << 20;
 } // namespace
 
 #ifdef USE_SOUND_PSP
@@ -51,6 +56,8 @@ extern "C" U32 PspAudioWorkerUs(void);
 
 /* What sound cost the processor since the program started. */
 static void ReportSound() {
+    if (!s_testing)
+        return;
     const unsigned seconds = (sceKernelGetSystemTimeLow() - s_started) / 1000000;
     FILE *out = fopen(RESULTS, "a");
     if (!out)
@@ -89,6 +96,7 @@ int CallbackThread(SceSize, void *) {
 }
 
 bool s_timing = false;
+char s_about[160];
 
 /* The same loop on every run: it shows the clock the processor really has. */
 unsigned TimedLoop() {
@@ -149,11 +157,11 @@ unsigned WaitButton(unsigned wanted) {
     do {
         sceDisplayWaitVblankStart();
         PspReadPad(&pad);
-    } while (pad.Buttons & wanted);
+    } while ((pad.Buttons & wanted) && !s_leave);
     do {
         sceDisplayWaitVblankStart();
         PspReadPad(&pad);
-    } while (!(pad.Buttons & wanted));
+    } while (!(pad.Buttons & wanted) && !s_leave);
     return pad.Buttons & wanted;
 }
 
@@ -169,7 +177,7 @@ void Finished() {
 
 /* A PSP program gets no command line. args.txt beside it, one argument per line,
    is for testing in an emulator. Otherwise the game starts, or the test menu when R is
-   held. */
+   held and its files are installed; a release leaves them out. */
 int ReadArguments(char *program) {
     int count = 0;
     s_args[count++] = program;
@@ -177,13 +185,13 @@ int ReadArguments(char *program) {
     FILE *file = fopen(name, "r");
     SceCtrlData pad;
     PspReadPad(&pad);
-    if (!file && !(pad.Buttons & PSP_CTRL_RTRIGGER)) {
-        g_pspVsync = true;
-        name = "game.txt";
-        file = fopen(name, "r");
-    } else if (!file) {
+    if (file)
+        s_testing = true;
+    else if ((pad.Buttons & PSP_CTRL_RTRIGGER) && (file = fopen("timing.txt", "r")) != NULL) {
+        fclose(file);
+        s_testing = true;
         pspDebugScreenInit();
-        pspDebugScreenPrintf("\n\n  LBA2 port, test 14: test menu\n\n\n"
+        pspDebugScreenPrintf("\n\n  LBA2 port: test menu\n\n\n"
                              "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
                              "  Square    Walk around, widescreen\n\n"
                              "  Circle    Walk around, original 4:3 picture\n\n"
@@ -204,15 +212,35 @@ int ReadArguments(char *program) {
         s_line[size] = '\0';
         for (char *p = strtok(s_line, "\r\n"); p && count < 47; p = strtok(NULL, "\r\n"))
             s_args[count++] = p;
+    } else {
+        g_pspVsync = true;
+        s_args[count++] = s_gameDir;
+        s_args[count++] = s_dataFolder;
     }
+    if (!s_testing)
+        return count;
     if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
-        fprintf(out, "LBA2 port test 14, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
-                name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
+        fprintf(out, "%s, %s, built %s %s\n", s_about, name, __DATE__, __TIME__);
         fclose(out);
     }
     return count;
 }
 } // namespace
+
+/* What a bug report needs to say about the console, for the log. */
+extern "C" const char *PspAbout(void) { return s_about; }
+
+/* Plain text on a blank screen, for what must be said when the game cannot draw. It stays
+   until Cross is pressed or HOME is answered. */
+extern "C" void PspTextScreen(const char *title, const char *text) {
+    pspDebugScreenInit();
+    pspDebugScreenPrintf("\n\n  %s\n\n\n  ", title);
+    for (; *text; text++) {
+        pspDebugScreenPrintf(*text == '\n' ? "\n  " : "%c", *text);
+    }
+    pspDebugScreenPrintf("\n\n\n  Press X to leave.");
+    WaitButton(PSP_CTRL_CROSS);
+}
 
 /* The toolkit's own exit() leaves at once. The engine writes its settings and closes its
    log in atexit handlers, so run them first, as every other system does. */
@@ -240,6 +268,19 @@ int main(int, char *argv[]) {
         sceIoChdir(folder);
     }
     atexit(Finished);
+    const size_t largest = PspLargestFree();
+    snprintf(s_about, sizeof(s_about), "PSP port %s, firmware %08x, timed loop %u us, largest free block %u KB",
+             LBA2_PSP_VERSION, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(largest / 1024));
+    if (largest < NEEDED_FREE) {
+        PspTextScreen("Not enough memory",
+                      "This game needs a PSP with 64 MB of memory: a PSP-2000,\n"
+                      "PSP-3000, PSP Go or PSP Street (E1000).\n"
+                      "A PSP-1000 has only 32 MB.\n\n"
+                      "If yours is not a PSP-1000, turn on the option for extra memory\n"
+                      "in your custom firmware's settings and start the game again.");
+        sceKernelExitGame();
+        return 0;
+    }
     const int count = ReadArguments(argv[0]);
     const int result = Lba2Main(count, s_args);
     exit(result);

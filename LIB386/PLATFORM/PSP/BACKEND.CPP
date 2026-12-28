@@ -18,6 +18,8 @@
 extern "C" void PspReadPad(SceCtrlData *pad);
 extern "C" bool g_pspVsync; /* off only while the timing test measures */
 extern "C" bool PspTakeQuit(void);
+extern "C" const char *PspAbout(void);
+extern "C" void PspTextScreen(const char *title, const char *text);
 /* How long the GE took, for the timing report; the game does not wait for it. */
 extern "C" {
 volatile unsigned g_pspGeTime = 0, g_pspGeCount = 0;
@@ -57,6 +59,7 @@ bool WindowInit(const char *title) {
     if (title == NULL)
         return Fail("PSP presentation requires a title");
     s_initialized = true;
+    Log_Info("%s", PspAbout());
     return true;
 }
 const int BUFFER_BYTES = 512 * 272 * 2;
@@ -420,8 +423,11 @@ char *Preferences(const char *, const char *) {
     snprintf(path, sizeof(path), "%suser/", base);
     return HostOs_MakeDirectory(path) ? HostOs_Copy(path) : NULL;
 }
-bool Message(PlatformMessageKind, const char *, const char *) {
-    return false;
+bool Message(PlatformMessageKind, const char *title, const char *message) {
+    if (!title || !message)
+        return Fail("PSP message requires a title and a text");
+    PspTextScreen(title, message);
+    return true;
 }
 PlatformFolderDialog *BeginDialog(const char *) {
     Fail("PSP platform has no folder-dialog service");
