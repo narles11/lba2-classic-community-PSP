@@ -253,6 +253,35 @@ void GetKeyText(char *string, U32 scan) {
     if (scan >= K_GAMEPAD_BASE && scan < K_GAMEPAD_BASE + K_GAMEPAD_COUNT) {
         // Friendly labels for the SDL-positional gamepad virtual scancodes.
         static const char *kNames[K_GAMEPAD_COUNT] = {
+#ifdef PSP
+            // Only what a PSP has: a layout may still name a second stick. The directional
+            // buttons and the analog stick are one, under the first stick's names.
+            "Cross",
+            "Circle",
+            "Square",
+            "Triangle",
+            "Select",
+            "-",
+            "Start",
+            "-",
+            "-",
+            "L",
+            "R",
+            "-",
+            "-",
+            "-",
+            "-",
+            "Up",
+            "Down",
+            "Left",
+            "Right",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+            "-",
+#else
             "Action Down",
             "Action Right",
             "Action Left",
@@ -278,6 +307,7 @@ void GetKeyText(char *string, U32 scan) {
             "R-Axis Right",
             "LT",
             "RT",
+#endif
         };
         const char *name = kNames[scan - K_GAMEPAD_BASE];
         snprintf(string, KEY_STRING_LEN, "%s", name);
@@ -353,8 +383,133 @@ void InitKeyStrings(void) {
     }
 }
 
+#ifdef PSP
+/* The console shrinks the picture to little more than half, and the 8x8 letters of the
+   screen above with it. Here the same rows are in the menus' own letters, as many as fit,
+   and the list moves with the choice. An action has one button to show and to set. */
+#define PSP_ROWS 10
+#define PSP_ROW_H 38
+#define PSP_LIST_Y0 12
+#define PSP_STATUS_Y0 (PSP_LIST_Y0 + PSP_ROWS * PSP_ROW_H + 14)
+#define PSP_ROW_COUNT (MAX_INPUT_SLOTS + 3)
+
+static S32 s_firstRow = 0;
+
+/* Text cut to a width, with its left, middle or right at x: align is 0, 1 or 2. */
+static void PspText(S32 x, S32 y, S32 width, S32 align, U8 colour, char *text) {
+    size_t length = strlen(text);
+    while (length && SizeFont(text) > width)
+        text[--length] = 0;
+    ColorFont(colour);
+    Font(x - SizeFont(text) * align / 2, y, text);
+}
+
+/* The buttons of the pad screen, L with what each way of pressing it does. */
+static void PspInitKeyStrings(void) {
+    for (S32 n = 0; n < MAX_INPUT_SLOTS; n++) {
+        const U32 key = GamepadKeys[n].Key1 ? GamepadKeys[n].Key1 : GamepadKeys[n].Key2;
+        if (key)
+            GetKeyText(KeyStrings[n * 2], key);
+        else
+            strcpy(KeyStrings[n * 2], "-");
+    }
+    if (Bindings_LOpensBehaviour()) {
+        strcpy(KeyStrings[5 * 2], "L (hold)"); // I_COMPORTEMENT
+        strcpy(KeyStrings[9 * 2], "L (tap)");  // I_RETURN
+    }
+}
+
+static void PspDrawScreen(void);
+
+static void PspDrawRow(S32 n) {
+    char text[MULTI_TEXT_MAX];
+    const S32 selected = n == SelectConfig;
+
+    if (selected && (n < s_firstRow || n >= s_firstRow + PSP_ROWS)) {
+        s_firstRow = n < s_firstRow ? n : n - PSP_ROWS + 1;
+        PspDrawScreen();
+        return;
+    }
+    if (n < s_firstRow || n >= s_firstRow + PSP_ROWS)
+        return;
+
+    const S32 x0 = CFG_X0, x1 = CFG_X1 - 14;
+    const S32 y0 = PSP_LIST_Y0 + (n - s_firstRow) * PSP_ROW_H, y1 = y0 + PSP_ROW_H - 4;
+    CopyBlock(x0, y0, x1, y1, Screen, x0, y0, Log);
+    BackupAngles(x0, y0, x1, y1);
+    if (selected)
+        DrawConfigFire(x0, y0, x1, y1, FIRE_SELECT_MENU);
+    else
+        ShadeBoxBlk(x0, y0, x1, y1, CONFIG_SHADE_LVL);
+    DrawCadre(x0, y0, x1, y1, ALL_ANGLES);
+    RestoreAngles(x0, y0, x1, y1);
+
+    const S32 y = (y0 + y1) / 2 - 18;
+    if (n < MAX_INPUT_SLOTS) {
+        GetMultiText(START_ACTION_TXT + n, text);
+        PspText(x0 + 14, y, x1 - x0 - 42 - SizeFont(KeyStrings[n * 2]), 0, LBAWHITE, text);
+        strcpy(text, KeyStrings[n * 2]);
+        PspText(x1 - 14, y, x1 - x0, 2, LBAWHITE, text);
+    } else {
+        GetMultiText(START_MENUS_TXT + CFG_TXT_DEFAUT + n - MAX_INPUT_SLOTS, text);
+        PspText((x0 + x1) / 2, y, x1 - x0 - 28, 1, LBAWHITE, text);
+    }
+    BoxStaticAdd(x0, y0, x1, y1);
+}
+
+static void PspDrawStatus(S32 num) {
+    char text[220];
+    const S32 y0 = PSP_STATUS_Y0, y1 = y0 + PSP_ROW_H;
+
+    if (num == STATUS_MENU) {
+        char back[KEY_STRING_LEN], confirm[KEY_STRING_LEN], clear[KEY_STRING_LEN];
+        GetKeyText(back, Bindings_PadBack());
+        GetKeyText(confirm, Bindings_PadConfirm());
+        GetKeyText(clear, K_GAMEPAD_X);
+        FormatUtf8ToCp850(text, sizeof(text), GetLocalizedMenuLabel(MENU_LABEL_KEYCFG_FOOTER), back, confirm, clear);
+        /* The menus' letters have no angle brackets, and single spaces fit. */
+        char *to = text;
+        for (const char *from = text; *from; from++) {
+            if (*from == '>')
+                *to++ = ':';
+            else if (*from != '<' && !(*from == ' ' && from[1] == ' '))
+                *to++ = *from;
+        }
+        *to = 0;
+    } else {
+        char status[MULTI_TEXT_MAX];
+        GetMultiText(START_STATUS_TXT + num, status);
+        snprintf(text, sizeof(text), "%s", status);
+    }
+    CopyBlock(CFG_X0, y0, CFG_X1, y1, Screen, CFG_X0, y0, Log);
+    ShadeBoxBlk(CFG_X0, y0, CFG_X1, y1, CONFIG_SHADE_LVL);
+    PspText((S32)ModeDesiredX / 2, y0, CFG_X1 - CFG_X0, 1, num == STATUS_ERROR ? COUL_ERROR : LBAWHITE, text);
+    BoxStaticAdd(CFG_X0, y0, CFG_X1, y1);
+}
+
+static void PspDrawScreen(void) {
+    CopyScreen(Screen, Log);
+    for (S32 n = s_firstRow; n < s_firstRow + PSP_ROWS; n++)
+        PspDrawRow(n);
+
+    /* Where in the list the rows shown are. */
+    const S32 x0 = CFG_X1 - 8, x1 = CFG_X1, height = PSP_ROWS * PSP_ROW_H - 4;
+    ShadeBoxBlk(x0, PSP_LIST_Y0, x1, PSP_LIST_Y0 + height, CONFIG_SHADE_LVL);
+    Box(x0, PSP_LIST_Y0 + s_firstRow * height / PSP_ROW_COUNT, x1,
+        PSP_LIST_Y0 + (s_firstRow + PSP_ROWS) * height / PSP_ROW_COUNT, COUL_MENU);
+
+    PspDrawStatus(STATUS_MENU);
+    BoxStaticAdd(0, 0, ModeDesiredX, ModeDesiredY);
+}
+#endif
+
+//▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 //▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 void DrawOneConfig(S32 n) {
+#ifdef PSP
+    PspDrawRow(n);
+    return;
+#endif
     char string[MULTI_TEXT_MAX];
     S32 y = CFG_Y0 + 30 + n * 10;
     S32 x = ACTION_X;
@@ -455,6 +610,10 @@ void DrawOneConfig(S32 n) {
 
 //▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 void DrawOneConfigMenu(S32 n) {
+#ifdef PSP
+    PspDrawRow(n);
+    return;
+#endif
     char txt[MULTI_TEXT_MAX];
     S32 x0, y0, x1, y1;
     S32 y;
@@ -520,6 +679,10 @@ void DrawCadreConfig(S32 x0, S32 y0, S32 x1, S32 y1, S32 flagclean) {
 
 //▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 void DrawStatusConfig(S32 num) {
+#ifdef PSP
+    PspDrawStatus(num);
+    return;
+#endif
     char txt[MULTI_TEXT_MAX];
 
     if (num == STATUS_MENU && s_ConfigGamepadTripleFooter) {
@@ -556,6 +719,10 @@ void DrawStatusConfig(S32 num) {
 
 //▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 void DrawScreenConfig(S32 gamepadTripleFooter) {
+#ifdef PSP
+    PspDrawScreen();
+    return;
+#endif
     S32 n;
     char string[MULTI_TEXT_MAX];
 
@@ -974,6 +1141,10 @@ static S32 GamepadRebindAllowed(S32 scan) {
 }
 
 static void InitGamepadKeyStrings(void) {
+#ifdef PSP
+    PspInitKeyStrings();
+    return;
+#endif
     for (S32 n = 0; n < MAX_INPUT_SLOTS; n++) {
         GetKeyText(KeyStrings[n * 2], GamepadKeys[n].Key1);
         GetKeyText(KeyStrings[n * 2 + 1], GamepadKeys[n].Key2);
@@ -1010,6 +1181,9 @@ void MenuGamepadConfig(void) {
 
     PaletteSync(PtrPalNormal);
 
+#ifdef PSP
+    SelectConfig = s_firstRow = 0;
+#endif
     InitGamepadKeyStrings();
     DrawScreenConfig(1);
 
@@ -1179,6 +1353,13 @@ void MenuGamepadConfig(void) {
 
                 *ptr = (U32)MyKey;
                 GetKeyText(KeyStrings[SelectConfig * 2 + SelectKey], (U32)MyKey);
+#ifdef PSP
+                if (MyKey != memokey)
+                    GamepadKeys[SelectConfig].Key2 = 0;
+                InitGamepadKeyStrings(); // L does one thing or two, as another row is set
+                for (S32 row = 0; row < MAX_INPUT_SLOTS; row++)
+                    DrawOneConfig(row);
+#endif
                 WaitNoInput();
                 // The button just chosen may still be down, and is no press of the screen's.
                 padMenuPrev7 = padMenuPrev8 = padMenuPrev9 = padMenuPrevStart = padMenuPrevBack = 1;
@@ -1241,11 +1422,19 @@ void MenuGamepadConfig(void) {
             else
                 GamepadKeys[SelectConfig].Key2 = 0;
             GetKeyText(KeyStrings[SelectConfig * 2 + SelectKey], 0);
+#ifdef PSP
+            GamepadKeys[SelectConfig].Key2 = 0;
+            InitGamepadKeyStrings();
+            for (S32 row = 0; row < MAX_INPUT_SLOTS; row++)
+                DrawOneConfig(row);
+#endif
             DrawStatusConfig(STATUS_MENU);
         }
 
         if (SelectConfig < MAX_INPUT_SLOTS && (MyKey == K_LEFT OR MyKey == K_RIGHT)) {
+#ifndef PSP
             SelectKey ^= 1;
+#endif
         }
     }
 endloop_pad:

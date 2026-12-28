@@ -41,7 +41,7 @@ The game starts at its own title menu, in widescreen. In the menus, Cross confir
 
 - Widescreen (848x480, shrunk to fill the screen) or the original 4:3 shape (640x480, with black bars): Options Menu, Display, Resolution.
 - Follow camera: Options Menu, Advanced options, Camera. It is off by default and still too slow to play with.
-- The button setup page under Controls works, but its text is too small to read comfortably.
+- Buttons can be changed in Options Menu, Controls. A button that is already in use has to be cleared first.
 
 HOME quits and keeps the settings. A save needs the game's own Save Game. Saves, settings and the log are in `LBA2ENG/user`, which an update never replaces.
 
