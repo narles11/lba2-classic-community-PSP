@@ -229,22 +229,22 @@ static S32 FoldFixedButtons(S32 n) {
 
 //-------------------------------------------------------------------------
 #ifdef PSP
-/* A PSP has no button to spare for I_RETURN, so Select carries two actions in play: a tap
-   recentres the camera and a hold is Select, which opens the holomap. The tap is reported as
-   the guide button, which a PSP does not have. */
-#define SELECT_HOLD_MS 300
-#define SELECT_TAP_KEY K_GAMEPAD_GUIDE
+/* A PSP has no button to spare for I_RETURN, so L carries two actions in play: a tap
+   recentres the camera and a hold is L, which opens the behaviour menu for as long as it
+   lasts. The tap is reported as the guide button, which a PSP does not have. */
+#define L_HOLD_MS 300
+#define L_TAP_KEY K_GAMEPAD_GUIDE
 
-enum { SELECT_UP,
-       SELECT_TIMING,
-       SELECT_HELD,
-       SELECT_SPENT };
-static S32 s_select = SELECT_UP;
-static U32 s_selectSince = 0;
+enum { L_UP,
+       L_TIMING,
+       L_HELD,
+       L_SPENT };
+static S32 s_l = L_UP;
+static U32 s_lSince = 0;
 
-/* Not where the player gave Select another action, or recentring a button of its own. */
-static S32 SelectTapRecentres(void) {
-    return GamepadKeys[11].Key1 == K_GAMEPAD_BACK && GamepadKeys[9].Key1 == 0 && GamepadKeys[9].Key2 == 0;
+/* Not where the player gave L another action, or recentring a button of its own. */
+static S32 LTapRecentres(void) {
+    return GamepadKeys[5].Key1 == K_GAMEPAD_LSHOULDER && GamepadKeys[9].Key1 == 0 && GamepadKeys[9].Key2 == 0;
 }
 
 static void SetPadKey(U32 key, S32 down) {
@@ -256,30 +256,32 @@ static void SetPadKey(U32 key, S32 down) {
         TabKeys[index] &= (U8)~bit;
 }
 
-void Bindings_SplitSelect(void) {
-    const S32 down = CheckKey(K_GAMEPAD_BACK) != 0;
+S32 Bindings_LOpensBehaviour(void) { return LTapRecentres(); }
 
-    if (!s_gameplay || !SelectTapRecentres()) {
-        /* A screen reads Select as it is. What it was pressed for there ends with its release. */
-        s_select = down ? SELECT_SPENT : SELECT_UP;
+void Bindings_SplitL(void) {
+    const S32 down = CheckKey(K_GAMEPAD_LSHOULDER) != 0;
+
+    if (!s_gameplay || !LTapRecentres()) {
+        /* A screen reads L as it is. What it was pressed for there ends with its release. */
+        s_l = down ? L_SPENT : L_UP;
         return;
     }
 
     if (!down) {
-        if (s_select == SELECT_TIMING)
-            SetPadKey(SELECT_TAP_KEY, TRUE);
-        s_select = SELECT_UP;
+        if (s_l == L_TIMING)
+            SetPadKey(L_TAP_KEY, TRUE);
+        s_l = L_UP;
         return;
     }
 
-    if (s_select == SELECT_UP) {
-        s_select = SELECT_TIMING;
-        s_selectSince = TimerSystemHR;
-    } else if (s_select == SELECT_TIMING && TimerSystemHR - s_selectSince >= SELECT_HOLD_MS) {
-        s_select = SELECT_HELD;
+    if (s_l == L_UP) {
+        s_l = L_TIMING;
+        s_lSince = TimerSystemHR;
+    } else if (s_l == L_TIMING && TimerSystemHR - s_lSince >= L_HOLD_MS) {
+        s_l = L_HELD;
     }
-    if (s_select != SELECT_HELD)
-        SetPadKey(K_GAMEPAD_BACK, FALSE);
+    if (s_l != L_HELD)
+        SetPadKey(K_GAMEPAD_LSHOULDER, FALSE);
 }
 #endif
 
@@ -314,8 +316,8 @@ void InitInput(void) {
 
     n = FoldFixedButtons(n);
 #ifdef PSP
-    if (s_gameplay && SelectTapRecentres()) {
-        CombinedInputKeys[n] = SELECT_TAP_KEY;
+    if (s_gameplay && LTapRecentres()) {
+        CombinedInputKeys[n] = L_TAP_KEY;
         CombinedInputMasks[n++] = 1u << 9; // I_RETURN
     }
 #endif

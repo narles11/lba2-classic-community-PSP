@@ -65,9 +65,11 @@ extern void InitInput(void);
    Call before every gameplay or modal poll to rearm a released Circle. */
 extern void Bindings_SetGameplay(S32 gameplay);
 #ifdef PSP
-/* Tells a tap of Select from a hold. Call on every poll, once the pad's state is in TabKeys
+/* Tells a tap of L from a hold. Call on every poll, once the pad's state is in TabKeys
    and before GetInput reads it. */
-extern void Bindings_SplitSelect(void);
+extern void Bindings_SplitL(void);
+/* Whether the behaviour menu opens on a held L, a tap being the camera's. */
+extern S32 Bindings_LOpensBehaviour(void);
 #endif
 /* The pad's own menu buttons, which no binding moves. While a menu of the 1997 look polls
    (MyGetMenuInput), the bottom button confirms (I_RETURN) and the right one goes back

@@ -588,7 +588,14 @@ void MenuComportement(S32 affone) {
 
         if (release) {
             if (!(Input & I_COMPORTEMENT)) {
-                if (TimerRefHR - savetimer < 2 * 20) {
+                S32 tapped = TimerRefHR - savetimer < 2 * 20;
+#ifdef PSP
+                /* A tap of L never gets here: it was held already, so letting
+                   go closes the menu, however soon after it appeared. */
+                if (!affone && Bindings_LOpensBehaviour())
+                    tapped = FALSE;
+#endif
+                if (tapped) {
                     release = FALSE;
                 } else
                     flag = TRUE;
