@@ -397,6 +397,10 @@ static void BuildOggPath(const char *wavPath, char *oggPath, int pathMax,
 }
 
 static bool FileExistsCheck(const char *path) {
+#ifdef PSP
+    if (DiscImage_InstallLacks(path))
+        return false;
+#endif
     FILE *f = fopen(path, "rb");
     if (f) {
         fclose(f);
@@ -770,8 +774,24 @@ static int LoadDiscToc(const char *name, char *tocDir, size_t tocDirMax, CueTrac
     if (!InstallDirFromMusicPath(name, installDir, (int)sizeof(installDir)))
         return 0;
     int n = 0;
+#ifdef PSP
+    /* Finding the cue takes three trips to the memory card, before every track. The
+       image it describes stays the same for the whole run. */
+    static CueTrack held[CUE_MAX_TRACKS];
+    static int heldCount = 0;
+    if (heldCount > 0 && maxTracks >= heldCount && DiscImage_GetImageDir(tocDir, tocDirMax)) {
+        memcpy(toc, held, sizeof(held[0]) * heldCount);
+        return heldCount;
+    }
+#endif
     if (DiscImage_GetImageDir(tocDir, tocDirMax))
         n = Cue_ReadTocInDir(tocDir, NULL, 0, toc, maxTracks);
+#ifdef PSP
+    if (n > 0 && n <= CUE_MAX_TRACKS) {
+        memcpy(held, toc, sizeof(held[0]) * n);
+        heldCount = n;
+    }
+#endif
     if (n == 0) {
         strncpy(tocDir, installDir, tocDirMax - 1);
         tocDir[tocDirMax - 1] = '\0';

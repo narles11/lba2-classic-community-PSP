@@ -95,6 +95,14 @@ bool DiscImage_IsHandle(S32 handle);
 // path is not under the base, or the file is not in the image. The handle
 // streams lazily and does not buffer the file. Valid for Read/Seek/Close below.
 S32 DiscImage_OpenRead(const char *filename);
+
+#ifdef PSP
+// Is `path` known not to be in the install directory, so that only the image can
+// hold it? The memory card takes about 16 ms to say a file is not there, and the
+// image is asked only after it. Answers from a list of the directory made at the
+// mount, by the first name in the path: nothing may be added to it while playing.
+bool DiscImage_InstallLacks(const char *path);
+#endif
 /* Resolve on the asset thread. The returned reader owns a separate image file
    cursor, may be used by one worker, and survives unmount. Caller iso_close's it. */
 iso9660_t *DiscImage_OpenIndependent(const char *filename, U32 *lba, U32 *size);

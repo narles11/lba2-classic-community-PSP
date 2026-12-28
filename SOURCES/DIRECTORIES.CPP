@@ -229,6 +229,13 @@ bool Discover(char *outFound, U16 foundMaxSize, const char *baseDir,
 
     char variation[ADELINE_MAX_PATH];
 
+#ifdef PSP
+    /* The memory card and the image both ignore case, so one spelling asks for
+       all of them, and each question costs the card about 16 ms. */
+    snprintf(variation, ADELINE_MAX_PATH, "%s%s", baseDir, checkPath);
+    const bool found = ExistsFileOrDir(variation);
+    snprintf(variation, ADELINE_MAX_PATH, "%s", checkPath);
+#else
     /* Filesystem first, across every spelling, before the disc image gets a
        say. One pass over ExistsFileOrDir would stop at whichever spelling the
        image happens to hold, and a mounted image answers case-insensitively, so
@@ -253,6 +260,7 @@ bool Discover(char *outFound, U16 foundMaxSize, const char *baseDir,
         found = DiscoverPass(variation, ADELINE_MAX_PATH, baseDir, checkPath,
                              ExistsFileOrDir);
     }
+#endif
 
     // Copy to out if requested and variation was found
     const bool outRequested = (foundMaxSize > 0);

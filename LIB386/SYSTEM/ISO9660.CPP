@@ -12,13 +12,30 @@
 // not contiguous in a raw image, so they cannot be read in place.
 #define ISO_BLOCK_SECTORS 28
 #define ISO_BLOCK_ALIGN 64 // what the PSP's storage driver wants for a direct transfer
+#define ISO_MAX_BLOCKS 8
+
+#ifdef PSP
+extern "C" unsigned sceKernelGetSystemTimeLow(void);
+/* What the memory card has cost, for the log's line about each scene. */
+extern "C" {
+unsigned g_pspCardTime = 0, g_pspCardReads = 0;
+}
+#endif
+
+struct iso_block {
+    uint8_t *memory;  // start of the allocation, made when the block is first filled
+    uint8_t *sectors; // the aligned block inside it
+    uint32_t lba;     // first sector held
+    uint32_t count;   // sectors held
+    uint32_t used;    // when it last answered, on the reader's own count
+};
 
 struct iso9660 {
     FILE *f;
-    uint8_t *block;      // start of the allocation, made on the first file read
-    uint8_t *sectors;    // the aligned block inside it
-    uint32_t blockLba;   // first sector held
-    uint32_t blockCount; // sectors held
+    iso_block blocks[ISO_MAX_BLOCKS];
+    int blockMax;    // blocks in use, 1 unless iso_cache asked for more
+    uint32_t ahead;  // fewest sectors a refill reads
+    uint32_t clock;  // counts block lookups, for iso_block::used
     int sector_size; // 2352 raw or 2048 cooked
     int data_off;    // byte offset of user data within a sector
     long base;       // byte offset of logical sector 0 (container header, usually 0)
@@ -165,6 +182,8 @@ iso9660_t *iso_open_ex(const char *path, int allowContainerScan) {
         return NULL;
     }
     iso->f = f;
+    iso->blockMax = 1;
+    iso->ahead = 1;
     // Every read is a sector or more, so a stream buffer would only split it.
     setvbuf(f, NULL, _IONBF, 0);
     if (fseek(f, 0, SEEK_END) == 0)
@@ -239,7 +258,8 @@ void iso_close(iso9660_t *iso) {
         return;
     if (iso->f)
         fclose(iso->f);
-    free(iso->block);
+    for (int i = 0; i < ISO_MAX_BLOCKS; i++)
+        free(iso->blocks[i].memory);
     free(iso);
 }
 
@@ -462,30 +482,60 @@ int iso_stat(iso9660_t *iso, const char *filepath, uint32_t *out_lba, uint32_t *
 }
 
 //──────────────────────────────────────────────────────────────────────────
-// The user bytes of sector `s`, from the block, which is refilled from there with
-// up to `wanted` sectors when it does not hold it. NULL if it cannot be read.
+void iso_cache(iso9660_t *iso, int blocks, uint32_t ahead) {
+    if (iso == NULL)
+        return;
+    iso->blockMax = blocks < 1 ? 1 : (blocks > ISO_MAX_BLOCKS ? ISO_MAX_BLOCKS : blocks);
+    iso->ahead = ahead < 1 ? 1 : (ahead > ISO_BLOCK_SECTORS ? ISO_BLOCK_SECTORS : ahead);
+}
+
+//──────────────────────────────────────────────────────────────────────────
+// The user bytes of sector `s`, from a block that holds it. When none does, the one
+// unused for longest is refilled from there with up to `wanted` sectors, or the
+// reader's `ahead` if that is more. NULL if it cannot be read.
 static const uint8_t *block_sector(iso9660_t *iso, uint32_t s, uint32_t wanted) {
-    if (s < iso->blockLba || s - iso->blockLba >= iso->blockCount) {
-        if (iso->block == NULL) {
-            iso->block = (uint8_t *)malloc(ISO_BLOCK_SECTORS * 2352 + ISO_BLOCK_ALIGN);
-            if (iso->block == NULL)
-                return NULL;
-            iso->sectors = iso->block + (ISO_BLOCK_ALIGN - (uintptr_t)iso->block % ISO_BLOCK_ALIGN);
+    iso_block *b = NULL;
+    for (int i = 0; b == NULL && i < iso->blockMax; i++) {
+        iso_block *held = &iso->blocks[i];
+        if (s >= held->lba && s - held->lba < held->count)
+            b = held;
+    }
+    if (b == NULL) {
+        b = &iso->blocks[0];
+        for (int i = 1; i < iso->blockMax; i++) {
+            if (iso->blocks[i].used < b->used)
+                b = &iso->blocks[i];
         }
+        if (b->memory == NULL) {
+            b->memory = (uint8_t *)malloc(ISO_BLOCK_SECTORS * 2352 + ISO_BLOCK_ALIGN);
+            if (b->memory == NULL)
+                return NULL;
+            b->sectors = b->memory + (ISO_BLOCK_ALIGN - (uintptr_t)b->memory % ISO_BLOCK_ALIGN);
+        }
+        if (wanted < iso->ahead)
+            wanted = iso->ahead;
         if (wanted > ISO_BLOCK_SECTORS)
             wanted = ISO_BLOCK_SECTORS;
-        iso->blockCount = 0;
+        b->count = 0;
         long pos = iso->base + (long)s * iso->sector_size;
+#ifdef PSP
+        const unsigned started = sceKernelGetSystemTimeLow();
+#endif
         if (fseek(iso->f, pos, SEEK_SET) != 0)
             return NULL;
-        size_t got = fread(iso->sectors, 1, (size_t)wanted * iso->sector_size, iso->f);
-        iso->blockLba = s;
+        size_t got = fread(b->sectors, 1, (size_t)wanted * iso->sector_size, iso->f);
+#ifdef PSP
+        g_pspCardTime += sceKernelGetSystemTimeLow() - started;
+        ++g_pspCardReads;
+#endif
+        b->lba = s;
         // The last sector of a cut-off image counts once its user bytes are whole.
-        iso->blockCount = (uint32_t)((got + iso->sector_size - iso->data_off - 2048) / iso->sector_size);
-        if (iso->blockCount == 0)
+        b->count = (uint32_t)((got + iso->sector_size - iso->data_off - 2048) / iso->sector_size);
+        if (b->count == 0)
             return NULL;
     }
-    return iso->sectors + (size_t)(s - iso->blockLba) * iso->sector_size + iso->data_off;
+    b->used = ++iso->clock;
+    return b->sectors + (size_t)(s - b->lba) * iso->sector_size + iso->data_off;
 }
 
 //──────────────────────────────────────────────────────────────────────────

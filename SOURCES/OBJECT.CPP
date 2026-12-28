@@ -1653,6 +1653,11 @@ static void SceneKeep_Resume(void) {
 // FlagChgCube == 1 : zone de chg cube recupere pos relative
 // FlagChgCube == 2 : instruction chg cube positionne sur saved StartPos
 
+#ifdef PSP
+extern "C" void PspSceneStart(int scene);
+extern "C" void PspSceneLoaded(void);
+#endif
+
 void ChangeCube() {
     T_OBJET *ptrobj = &ListObjet[NUM_PERSO];
     S32 oldcube;
@@ -1662,6 +1667,9 @@ void ChangeCube() {
 
     APtObj = ptrobj;
 
+#ifdef PSP
+    PspSceneStart(NewCube);
+#endif
     MemoMove = ptrobj->Move;
     LastCubeMode = CubeMode;
 
@@ -1976,6 +1984,9 @@ void ChangeCube() {
     ptrobj->CarryBy = -1;
 
     SceneFreeze_NewScene();
+#ifdef PSP
+    PspSceneLoaded();
+#endif
 }
 
 /*══════════════════════════════════════════════════════════════════════════*

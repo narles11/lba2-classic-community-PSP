@@ -415,10 +415,45 @@ static void test_truncated_extent_graceful(void) {
     remove(path.c_str());
 }
 
+/* iso_cache only changes what is read when: hopping between two files, back and
+   forth and past the end of the image, gives the bytes a fresh reader gives. */
+static void test_cache_reads_the_same(void) {
+    const std::string path = std::string(TEST_TMP_DIR) + "/iso_fixture_cache.bin";
+    ASSERT_TRUE(write_file(path, pack(build_sectors(), 2352, 16)));
+    iso9660_t *plain = iso_open(path.c_str());
+    ASSERT_TRUE(plain != NULL);
+
+    const int blocks[] = {0, 1, 2, 8, 99};
+    const uint32_t ahead[] = {0, 1, 3, 14, 1000};
+    for (size_t b = 0; b < 5; b++) {
+        for (size_t a = 0; a < 5; a++) {
+            iso9660_t *iso = iso_open(path.c_str());
+            ASSERT_TRUE(iso != NULL);
+            iso_cache(iso, blocks[b], ahead[a]);
+            for (uint32_t i = 0; i < 400; i++) {
+                const bool big = i % 3 != 0;
+                const uint32_t lba = big ? BIG_LBA : FILE_LBA;
+                const uint32_t size = big ? BIG_LEN : (uint32_t)strlen(FILE_CONTENT);
+                const uint32_t offset = (i * 1237) % (size + 1);
+                const uint32_t n = (i * 577) % 4100;
+                uint8_t want[4100], got[4100];
+                const int expected = iso_pread(plain, lba, size, offset, want, n);
+                ASSERT_EQ_INT(expected, iso_pread(iso, lba, size, offset, got, n));
+                if (expected > 0)
+                    ASSERT_TRUE(memcmp(want, got, (size_t)expected) == 0);
+            }
+            iso_close(iso);
+        }
+    }
+    iso_close(plain);
+    remove(path.c_str());
+}
+
 int main(void) {
     RUN_TEST(test_cooked_2048);
     RUN_TEST(test_raw_2352);
     RUN_TEST(test_raw_2352_mode2);
+    RUN_TEST(test_cache_reads_the_same);
     RUN_TEST(test_non_iso_rejected);
     RUN_TEST(test_container_header_cooked);
     RUN_TEST(test_container_header_raw);

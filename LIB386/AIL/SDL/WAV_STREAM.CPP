@@ -169,6 +169,12 @@ AILWavSource *AILWav_Open(const char *path, bool image, S32 frame, bool *recogni
             return NULL;
         }
     } else {
+#ifdef PSP
+        if (DiscImage_InstallLacks(path)) {
+            AILWav_Close(s);
+            return NULL;
+        }
+#endif
         s->file = fopen(path, "rb");
         if (!s->file) {
             AILWav_Close(s);

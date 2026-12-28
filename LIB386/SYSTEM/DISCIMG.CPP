@@ -40,6 +40,32 @@ struct DiscHandle {
 static DiscHandle g_handles[DISC_MAX_HANDLES];
 
 //──────────────────────────────────────────────────────────────────────────
+// What the image answered for a path, by the path the caller used. The game asks
+// for the same few archives once for every entry it loads, and an answer walks the
+// image's directories from the root. The image never changes, so "absent" keeps too.
+#define DISC_KNOWN_PATHS 64
+
+enum { DISC_ABSENT,
+       DISC_FILE,
+       DISC_DIRECTORY };
+
+struct KnownPath {
+    char *path;
+    int kind;
+    uint32_t lba;
+    uint32_t size;
+};
+static KnownPath g_known[DISC_KNOWN_PATHS];
+static unsigned g_knownNext = 0; // past the table, the oldest goes
+
+static void ForgetKnown(void) {
+    for (int i = 0; i < DISC_KNOWN_PATHS; i++)
+        free(g_known[i].path);
+    memset(g_known, 0, sizeof(g_known));
+    g_knownNext = 0;
+}
+
+//──────────────────────────────────────────────────────────────────────────
 // Locate the asset root (parent of the resource marker) and count files.
 namespace {
 struct WalkCtx {
@@ -85,6 +111,13 @@ static void DiscWalkCb(void *ud, const char *path, uint32_t size) {
 }
 
 //──────────────────────────────────────────────────────────────────────────
+static void NoopListCb(void *ud, const char *name, uint32_t size) {
+    (void)ud;
+    (void)name;
+    (void)size;
+}
+
+//──────────────────────────────────────────────────────────────────────────
 // Map an absolute filesystem path under the mount base to its in-image path
 // (asset root + remainder, separators normalized to '/', no leading slash).
 // Returns false if nothing is mounted or the path is not under the base.
@@ -114,6 +147,39 @@ static bool MapToImagePath(const char *fsPath, char *outImg, size_t outMax) {
 }
 
 //──────────────────────────────────────────────────────────────────────────
+static int Locate(const char *fsPath, uint32_t *lba, uint32_t *size) {
+    if (g_iso == NULL || fsPath == NULL)
+        return DISC_ABSENT;
+    for (int i = 0; i < DISC_KNOWN_PATHS && g_known[i].path != NULL; i++) {
+        if (strcmp(g_known[i].path, fsPath) == 0) {
+            *lba = g_known[i].lba;
+            *size = g_known[i].size;
+            return g_known[i].kind;
+        }
+    }
+
+    char img[ADELINE_MAX_PATH];
+    if (!MapToImagePath(fsPath, img, sizeof(img)))
+        return DISC_ABSENT;
+    int kind = DISC_ABSENT;
+    if (iso_stat(g_iso, img, lba, size) == 0)
+        kind = DISC_FILE;
+    else if (iso_list(g_iso, img, NoopListCb, NULL) == 0)
+        kind = DISC_DIRECTORY;
+
+    char *path = strdup(fsPath);
+    if (path != NULL) {
+        KnownPath *k = &g_known[g_knownNext++ % DISC_KNOWN_PATHS];
+        free(k->path);
+        k->path = path;
+        k->kind = kind;
+        k->lba = *lba;
+        k->size = *size;
+    }
+    return kind;
+}
+
+//──────────────────────────────────────────────────────────────────────────
 static DiscHandle *HandleSlot(S32 handle) {
     if (!DiscImage_IsHandle(handle))
         return NULL;
@@ -121,17 +187,44 @@ static DiscHandle *HandleSlot(S32 handle) {
     return h->used ? h : NULL;
 }
 
-static void NoopListCb(void *ud, const char *name, uint32_t size) {
-    (void)ud;
-    (void)name;
-    (void)size;
-}
-
 //──────────────────────────────────────────────────────────────────────────
 // Smallest file the container scan will bother looking inside. A game CD image
 // is hundreds of megabytes; this only has to be well under that and well over
 // the config files and executables sharing the directory.
 #define DISC_MIN_IMAGE_BYTES (1024 * 1024)
+
+#ifdef PSP
+//──────────────────────────────────────────────────────────────────────────
+// The names in the install directory when the image was mounted, one after another
+// with an empty one last; NULL if they could not be read.
+static char *g_installed = NULL;
+
+static void ListInstalled(void) {
+    free(g_installed);
+    g_installed = NULL;
+    DIR *dir = opendir(g_mountBase);
+    if (dir == NULL)
+        return;
+    size_t used = 0;
+    char *names = (char *)calloc(1, 1);
+    struct dirent *entry;
+    while (names != NULL && (entry = readdir(dir)) != NULL) {
+        const size_t len = strlen(entry->d_name) + 1;
+        char *more = (char *)realloc(names, used + len + 1);
+        if (more == NULL) {
+            free(names);
+            names = NULL;
+            break;
+        }
+        names = more;
+        memcpy(names + used, entry->d_name, len);
+        used += len;
+        names[used] = '\0';
+    }
+    closedir(dir);
+    g_installed = names;
+}
+#endif
 
 //──────────────────────────────────────────────────────────────────────────
 // Is `a` a better image to mount than the incumbent `b`? A raw 2352 image wins
@@ -296,6 +389,12 @@ extern "C" bool DiscImage_Mount(const char *assetsDir, const char *resMarker) {
     g_assetRoot[sizeof(g_assetRoot) - 1] = '\0';
     g_fileCount = ctx.count;
     memset(g_handles, 0, sizeof(g_handles));
+    ForgetKnown();
+#ifdef PSP
+    ListInstalled();
+    // Each trip to the memory card costs as much as 30 KB more in one already made.
+    iso_cache(iso, 8, 14);
+#endif
 
     /* The boot banner's "Disc:" line (INITADEL.C) is the curated one-line report.
        Here we add the detail it omits (the full image path and the in-image asset
@@ -318,6 +417,7 @@ extern "C" void DiscImage_Unmount(void) {
     g_assetRoot[0] = '\0';
     g_fileCount = 0;
     memset(g_handles, 0, sizeof(g_handles));
+    ForgetKnown();
 }
 
 //──────────────────────────────────────────────────────────────────────────
@@ -443,13 +543,9 @@ extern "C" S32 DiscImage_OpenRead(const char *filename) {
     if (g_iso == NULL)
         return 0;
 
-    char img[ADELINE_MAX_PATH];
-    if (!MapToImagePath(filename, img, sizeof(img)))
-        return 0;
-
     uint32_t lba = 0, size = 0;
-    if (iso_stat(g_iso, img, &lba, &size) != 0)
-        return 0; // not a file in the image
+    if (Locate(filename, &lba, &size) != DISC_FILE)
+        return 0;
 
     for (int i = 0; i < DISC_MAX_HANDLES; i++) {
         if (!g_handles[i].used) {
@@ -465,6 +561,28 @@ extern "C" S32 DiscImage_OpenRead(const char *filename) {
 }
 
 //──────────────────────────────────────────────────────────────────────────
+#ifdef PSP
+extern "C" bool DiscImage_InstallLacks(const char *path) {
+    if (g_iso == NULL || g_installed == NULL || path == NULL)
+        return false;
+    const size_t baseLen = strlen(g_mountBase);
+    if (baseLen == 0 || strncmp(path, g_mountBase, baseLen) != 0)
+        return false;
+    const char *rel = path + baseLen;
+    while (*rel == '/')
+        rel++;
+    const size_t len = strcspn(rel, "/");
+    if (len == 0)
+        return false;
+    for (const char *name = g_installed; *name; name += strlen(name) + 1) {
+        if (strlen(name) == len && strncasecmp(name, rel, len) == 0)
+            return false;
+    }
+    return true;
+}
+
+//──────────────────────────────────────────────────────────────────────────
+#endif
 extern "C" S32 DiscImage_Read(S32 handle, void *buffer, U32 maxBytes) {
     DiscHandle *h = HandleSlot(handle);
     if (h == NULL || buffer == NULL)
@@ -476,11 +594,13 @@ extern "C" S32 DiscImage_Read(S32 handle, void *buffer, U32 maxBytes) {
 }
 
 extern "C" iso9660_t *DiscImage_OpenIndependent(const char *filename, U32 *lba, U32 *size) {
-    char path[ADELINE_MAX_PATH];
-    if (!g_iso || !filename || !lba || !size || !MapToImagePath(filename, path, sizeof(path)))
+    if (!filename || !lba || !size)
         return NULL;
-    if (iso_stat(g_iso, path, lba, size) != 0)
+    uint32_t start = 0, length = 0;
+    if (Locate(filename, &start, &length) != DISC_FILE)
         return NULL;
+    *lba = start;
+    *size = length;
     iso9660_t *reader = iso_open_ex(g_imagePath, 1);
     if (!reader)
         Log_Error("DISCIMG: unable to open independent reader for %s", g_imagePath);
@@ -529,12 +649,6 @@ extern "C" bool DiscImage_Exists(const char *path) {
     if (g_iso == NULL)
         return false;
 
-    char img[ADELINE_MAX_PATH];
-    if (!MapToImagePath(path, img, sizeof(img)))
-        return false;
-
     uint32_t lba = 0, size = 0;
-    if (iso_stat(g_iso, img, &lba, &size) == 0)
-        return true;                                    // a file
-    return iso_list(g_iso, img, NoopListCb, NULL) == 0; // or a directory
+    return Locate(path, &lba, &size) != DISC_ABSENT;
 }

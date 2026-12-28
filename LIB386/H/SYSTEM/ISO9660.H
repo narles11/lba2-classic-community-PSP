@@ -93,6 +93,12 @@ int iso_stat(iso9660_t *iso, const char *filepath, uint32_t *out_lba, uint32_t *
 int iso_pread(iso9660_t *iso, uint32_t lba, uint32_t size, uint32_t offset,
               uint8_t *out, uint32_t n);
 
+// Let iso_pread keep up to `blocks` 64 KB blocks of the image in memory (at most 8)
+// and read at least `ahead` sectors each time it goes to the file. For a reader
+// that hops between many small extents on slow storage. A new reader has one
+// block and reads only what is asked for.
+void iso_cache(iso9660_t *iso, int blocks, uint32_t ahead);
+
 //──────────────────────────────────────────────────────────────────────────
 #ifdef __cplusplus
 }

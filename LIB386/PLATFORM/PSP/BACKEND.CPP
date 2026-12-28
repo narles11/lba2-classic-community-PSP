@@ -1,4 +1,5 @@
 #include <PLATFORM/PLATFORM.H>
+#include <SYSTEM/LOG.H>
 #include "../HOST_OS.H"
 
 #include <malloc.h>
@@ -20,6 +21,7 @@ extern "C" bool PspTakeQuit(void);
 /* How long the GE took, for the timing report; the game does not wait for it. */
 extern "C" {
 volatile unsigned g_pspGeTime = 0, g_pspGeCount = 0;
+extern unsigned g_pspCardTime, g_pspCardReads;
 /* A 320x200 movie picture to show instead of the game's frame, with the frame's palette;
    NULL when none plays. */
 const uint8_t *g_pspMovie = NULL;
@@ -36,6 +38,12 @@ uint32_t __attribute__((aligned(64))) s_clut[256];
 SceCtrlData s_pad;
 int s_padHandle; /* its address is the one pad's identity */
 uint8_t s_keyboard[PLATFORM_SCANCODE_COUNT] = {};
+
+/* The scene being entered, until its first frame is shown; -1 otherwise. A frame shown
+   before it is loaded still belongs to the scene left. */
+int s_scene = -1;
+bool s_sceneLoaded = false;
+unsigned s_sceneStart, s_sceneCardTime, s_sceneCardReads;
 
 bool Fail(const char *message) { return HostOs_Fail("%s", message); }
 bool Ready() { return true; }
@@ -236,7 +244,18 @@ void CopyMovie(uint8_t *copy, uint32_t pitch, const PlatformFrame *frame) {
     }
 }
 
+/* How long the player waited for a scene, and for the memory card in it. */
+void ReportScene() {
+    if (s_scene < 0 || !s_sceneLoaded)
+        return;
+    Log_Info("[LOAD] scene %d: %u ms, memory card %u ms in %u reads", s_scene,
+             (sceKernelGetSystemTimeLow() - s_sceneStart) / 1000,
+             (g_pspCardTime - s_sceneCardTime) / 1000, g_pspCardReads - s_sceneCardReads);
+    s_scene = -1;
+}
+
 bool Present(const PlatformFrame *frame) {
+    ReportScene();
     if (!frame || !s_created || frame->width != s_width || frame->height != s_height)
         return Fail("Indexed frame does not match PSP presentation surface");
     PlatformFrame movie;
@@ -533,3 +552,11 @@ PlatformInterface Interface() {
 
 extern "C" const PlatformInterface g_platform = Interface();
 
+extern "C" void PspSceneStart(int scene) {
+    s_scene = scene;
+    s_sceneLoaded = false;
+    s_sceneStart = sceKernelGetSystemTimeLow();
+    s_sceneCardTime = g_pspCardTime;
+    s_sceneCardReads = g_pspCardReads;
+}
+extern "C" void PspSceneLoaded(void) { s_sceneLoaded = true; }

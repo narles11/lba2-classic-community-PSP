@@ -46,6 +46,10 @@ S32 OpenMode(const char *filename, int mode) {
 // The disc handle it returns is tagged; Read/Seek/Close dispatch on it. Writes
 // never touch the image.
 S32 OpenRead(const char *filename) {
+#ifdef PSP
+    if (DiscImage_InstallLacks(filename))
+        return DiscImage_OpenRead(filename);
+#endif
     S32 handle = OpenMode(filename, MODE_READ);
     if (handle) {
         return handle;
@@ -133,6 +137,10 @@ U32 FileSize(const char *filename) {
 bool ExistsOnFilesystem(const char *path) {
     assert(path != NULL);
 
+#ifdef PSP
+    if (DiscImage_InstallLacks(path))
+        return false;
+#endif
     struct stat status = {};
     return (stat(path, &status) == 0);
 }
