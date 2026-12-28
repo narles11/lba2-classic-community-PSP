@@ -335,6 +335,9 @@ static void PollInput(S32 framePresents) {
     // both keyboard and gamepad into Input through the combined table built by
     // InitInput(), so the pad honours NoRepeatInput like the keyboard does.
     GetJoys((U32 *)&TabKeys[256]);
+#ifdef PSP
+    Bindings_SplitSelect();
+#endif
     Bindings_SetEastConfirms(MenuInput_EastConfirms()); // after the pads: a press can bring another one in
     // no norepeat keys, but for what is held while the console is open
     GetInput(Console_IsOpen() || s_consoleKeysTaken ? ALL_INPUTS : 0);

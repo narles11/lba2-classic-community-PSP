@@ -64,6 +64,11 @@ extern void InitInput(void);
 /* Modal interfaces keep Circle's Return action; context changes require release.
    Call before every gameplay or modal poll to rearm a released Circle. */
 extern void Bindings_SetGameplay(S32 gameplay);
+#ifdef PSP
+/* Tells a tap of Select from a hold. Call on every poll, once the pad's state is in TabKeys
+   and before GetInput reads it. */
+extern void Bindings_SplitSelect(void);
+#endif
 /* The pad's own menu buttons, which no binding moves. While a menu of the 1997 look polls
    (MyGetMenuInput), the bottom button confirms (I_RETURN) and the right one goes back
    (I_MENUS), whatever they are bound to; on a Nintendo pad, and with the Vita's layout, the

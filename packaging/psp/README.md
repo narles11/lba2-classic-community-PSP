@@ -36,7 +36,8 @@ The game starts at its own title menu, in widescreen. In the menus, Cross confir
 | L (hold) | choose a behaviour |
 | R | throw the weapon |
 | Start | menu, with saving and loading |
-| Select | holomap, once Twinsen has it |
+| Select (tap) | recentre the camera behind Twinsen |
+| Select (hold) | holomap, once Twinsen has it |
 
 - Widescreen (848x480, shrunk to fill the screen) or the original 4:3 shape (640x480, with black bars): Options Menu, Display, Resolution.
 - Follow camera: Options Menu, Advanced options, Camera. It is off by default and still too slow to play with.

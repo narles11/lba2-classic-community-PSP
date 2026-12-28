@@ -5,6 +5,7 @@
 #include <SYSTEM/INPUT.H>         // DefineInputKeys
 #include <SYSTEM/KEYBOARD.H>      // CheckKey
 #include <SYSTEM/KEYBOARD_KEYS.H> // K_*
+#include <SYSTEM/TIMER.H>         // TimerSystemHR
 
 // The 1997 source carried two default layouts, DefKeysDefault for DOS and this
 // one for Windows 95. Only the second was ported. A binding set is where the
@@ -63,9 +64,9 @@ U32 TabInputBit[MAX_INPUT_SLOTS * 2 + 1];
 // mid-frame GetInput() rebuild. Only the first 32 slots map to Input bits; four
 // keys per slot (keyboard Key1/Key2 + gamepad Key1/Key2) => 32 * 4 entries.
 #define INPUT_TABLE_SLOTS 32
-// Three more for the pad's fixed buttons: Start, confirm and back.
-static U32 CombinedInputKeys[INPUT_TABLE_SLOTS * 4 + 3];
-static U32 CombinedInputMasks[INPUT_TABLE_SLOTS * 4 + 3];
+// Four more for the pad's fixed buttons: Start, confirm and back, and a PSP's tap of Select.
+static U32 CombinedInputKeys[INPUT_TABLE_SLOTS * 4 + 4];
+static U32 CombinedInputMasks[INPUT_TABLE_SLOTS * 4 + 4];
 
 T_DEF_KEY GamepadKeys[MAX_INPUT_SLOTS];
 
@@ -227,6 +228,62 @@ static S32 FoldFixedButtons(S32 n) {
 }
 
 //-------------------------------------------------------------------------
+#ifdef PSP
+/* A PSP has no button to spare for I_RETURN, so Select carries two actions in play: a tap
+   recentres the camera and a hold is Select, which opens the holomap. The tap is reported as
+   the guide button, which a PSP does not have. */
+#define SELECT_HOLD_MS 300
+#define SELECT_TAP_KEY K_GAMEPAD_GUIDE
+
+enum { SELECT_UP,
+       SELECT_TIMING,
+       SELECT_HELD,
+       SELECT_SPENT };
+static S32 s_select = SELECT_UP;
+static U32 s_selectSince = 0;
+
+/* Not where the player gave Select another action, or recentring a button of its own. */
+static S32 SelectTapRecentres(void) {
+    return GamepadKeys[11].Key1 == K_GAMEPAD_BACK && GamepadKeys[9].Key1 == 0 && GamepadKeys[9].Key2 == 0;
+}
+
+static void SetPadKey(U32 key, S32 down) {
+    const U32 index = 256 - 32 + (key >> 3);
+    const U8 bit = (U8)(1u << (key & 7));
+    if (down)
+        TabKeys[index] |= bit;
+    else
+        TabKeys[index] &= (U8)~bit;
+}
+
+void Bindings_SplitSelect(void) {
+    const S32 down = CheckKey(K_GAMEPAD_BACK) != 0;
+
+    if (!s_gameplay || !SelectTapRecentres()) {
+        /* A screen reads Select as it is. What it was pressed for there ends with its release. */
+        s_select = down ? SELECT_SPENT : SELECT_UP;
+        return;
+    }
+
+    if (!down) {
+        if (s_select == SELECT_TIMING)
+            SetPadKey(SELECT_TAP_KEY, TRUE);
+        s_select = SELECT_UP;
+        return;
+    }
+
+    if (s_select == SELECT_UP) {
+        s_select = SELECT_TIMING;
+        s_selectSince = TimerSystemHR;
+    } else if (s_select == SELECT_TIMING && TimerSystemHR - s_selectSince >= SELECT_HOLD_MS) {
+        s_select = SELECT_HELD;
+    }
+    if (s_select != SELECT_HELD)
+        SetPadKey(K_GAMEPAD_BACK, FALSE);
+}
+#endif
+
+//-------------------------------------------------------------------------
 void InitInput(void) {
     // Rebuild the combined table from the current keyboard (DefKeys) and gamepad
     // (GamepadKeys) bindings. Call after either changes (key remap, config load,
@@ -256,6 +313,12 @@ void InitInput(void) {
     }
 
     n = FoldFixedButtons(n);
+#ifdef PSP
+    if (s_gameplay && SelectTapRecentres()) {
+        CombinedInputKeys[n] = SELECT_TAP_KEY;
+        CombinedInputMasks[n++] = 1u << 9; // I_RETURN
+    }
+#endif
     NbInput = (U32)n;
 
     DefineInputKeys(n, CombinedInputKeys, CombinedInputMasks);
