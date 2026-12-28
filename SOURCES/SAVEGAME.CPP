@@ -1965,6 +1965,10 @@ S32 LoadContexteScene(void) {
             force_wire = 0;
             force_native = 1;
         }
+        /* With 32-bit pointers the two strides are one, and such a host never
+         * wrote another layout: only the wire read drops the file's pointers. */
+        if (native_stride == wire_stride AND !force_native)
+            force_wire = 1;
         U8 *obj_checkpoint;
         S32 r;
 
