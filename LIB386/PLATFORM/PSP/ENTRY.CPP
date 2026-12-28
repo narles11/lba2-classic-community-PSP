@@ -183,7 +183,7 @@ int ReadArguments(char *program) {
         file = fopen(name, "r");
     } else if (!file) {
         pspDebugScreenInit();
-        pspDebugScreenPrintf("\n\n  LBA2 port, test 13: test menu\n\n\n"
+        pspDebugScreenPrintf("\n\n  LBA2 port, test 14: test menu\n\n\n"
                              "  X         Timing test (about 2 minutes, no buttons needed)\n\n"
                              "  Square    Walk around, widescreen\n\n"
                              "  Circle    Walk around, original 4:3 picture\n\n"
@@ -206,7 +206,7 @@ int ReadArguments(char *program) {
             s_args[count++] = p;
     }
     if (FILE *out = fopen(RESULTS, s_timing ? "w" : "a")) {
-        fprintf(out, "LBA2 port test 13, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
+        fprintf(out, "LBA2 port test 14, %s, built %s %s\nfirmware %08x, timed loop %u us, largest free block %u KB\n",
                 name, __DATE__, __TIME__, sceKernelDevkitVersion(), TimedLoop(), (unsigned)(PspLargestFree() / 1024));
         fclose(out);
     }

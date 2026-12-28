@@ -337,10 +337,8 @@ uint32_t Keycode(int32_t, uint16_t) {
     Fail("PSP platform has no keyboard layout");
     return 0;
 }
-const char *KeyName(int32_t) {
-    Fail("PSP platform has no keyboard names");
-    return "";
-}
+/* The keyboard page asks for every key's name, so an empty one is no error to log. */
+const char *KeyName(int32_t) { return ""; }
 uint16_t Modifiers() { return 0; }
 uint32_t *Gamepads(int32_t *count) {
     if (!count) {
