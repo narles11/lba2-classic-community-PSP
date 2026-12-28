@@ -13,116 +13,50 @@
 /* malloc and friends */
 #include "smk_malloc.h"
 
-/**
-	8-bit Tree node structure.
-	If child[0] is non-null, this is a branch: child[0] is Left, child[1] is Right.
-	If child[0] is null, this is a leaf, and value / escapecode should be used.
-*/
-struct smk_huff8_t
-{
-	union
-	{
-		struct smk_huff8_t* child[2];
-		struct
-		{
-			struct smk_huff8_t* none;
-			unsigned short value;
-			unsigned char escapecode;
-		} leaf;
-	} u;
-};
+/* Deepest code accepted in a 16-bit tree, a guard for the stack: the longest in
+	the game's films has 26 bits. */
+#define SMK_HUFF16_DEPTH 512
 
-/**
-	16-bit Tree root struct: holds a huff8_t structure,
-	as well as a cache of three 16-bit values.
-*/
-struct smk_huff16_t
-{
-	struct smk_huff8_t* t;
-	unsigned short cache[3];
-};
+/* Bits left in one smk_bs_peek once a table lookup has used its own */
+#define SMK_PEEK_BITS 25
 
 /*********************** 8-BIT HUFF-TREE FUNCTIONS ***********************/
-/** safe build with built-in error jump */
-#define smk_huff8_build_rec(bs,p) \
-{ \
-	if (!(p = _smk_huff8_build_rec(bs))) \
-	{ \
-		fprintf(stderr, "libsmacker::smk_huff8_build_rec(" #bs ", " #p ") - ERROR (file: %s, line: %lu)\n", __FILE__, (unsigned long)__LINE__); \
-		goto error; \
-	} \
-}
-/** Recursive tree-building function. */
-static struct smk_huff8_t* _smk_huff8_build_rec(struct smk_bit_t* bs)
+/* Reads the subtree whose code so far is code, of length bits. */
+static signed char smk_huff8_build_rec(struct smk_bit_t* bs, struct smk_huff8_t* t, unsigned int code, unsigned int length)
 {
-	struct smk_huff8_t* ret = NULL;
+	unsigned int i, node, entry;
 	char bit;
+	short value;
 
-	/* sanity check - removed: bs cannot be null, because it was checked at smk_huff8_build below */
-	/* smk_assert(bs); */
-
-	/* Read the bit */
 	smk_bs_read_1(bs, bit);
 
-	/* Malloc a structure. */
-	smk_malloc(ret, sizeof(struct smk_huff8_t));
+	if (t->nodes >= SMK_HUFF8_NODES)
+	{
+		fputs("libsmacker::smk_huff8_build_rec - ERROR: too many nodes\n", stderr);
+		goto error;
+	}
+	node = t->nodes ++;
 
 	if (bit)
 	{
-		/* Bit set: this forms a Branch node. */
-		/* Recursively attempt to build the Left branch. */
-		smk_huff8_build_rec(bs, ret->u.child[0]);
+		if (length == SMK_TABLE_BITS)
+			t->table[code] = (unsigned short)(SMK_HUFF8_BRANCH | node);
 
-		/* Everything is still OK: attempt to build the Right branch. */
-		smk_huff8_build_rec(bs, ret->u.child[1]);
-
-		/* return branch pointer here */
-		return ret;
+		if (smk_huff8_build_rec(bs, t, code, length + 1) < 0)
+			goto error;
+		t->node[node] = (unsigned short)(SMK_HUFF8_BRANCH | t->nodes);
+		return smk_huff8_build_rec(bs, t, (length < SMK_TABLE_BITS) ? (code | (1U << length)) : code, length + 1);
 	}
 
-	/* Bit unset signifies a Leaf node. */
-	/* Attempt to read value */
-	smk_bs_read_8(bs, ret->u.leaf.value);
-
-	/* smk_malloc sets entries to 0 by default */
-	/* ret->u.child[0] = NULL; */
-	ret->u.leaf.escapecode = 0xFF;
-
-	return ret;
-
-error:
-	/* In case of error, undo the subtree we were building, and return NULL. */
-	smk_huff8_free(ret);
-	return NULL;
-}
-
-/* Look up an 8-bit value from a basic huff tree.
-	Return -1 on error. */
-short _smk_huff8_lookup(struct smk_bit_t* bs, const struct smk_huff8_t* t)
-{
-	char bit;
-
-	/* sanity check */
-	smk_assert(bs);
-	smk_assert(t);
-
-	if (!t->u.child[0])
+	smk_bs_read_8(bs, value);
+	t->node[node] = (unsigned short)value;
+	if (length <= SMK_TABLE_BITS)
 	{
-		/* Reached a Leaf node. Return its value. */
-		return t->u.leaf.value;
+		entry = (unsigned int)value | (length << SMK_HUFF8_LENGTH);
+		for (i = code; i < SMK_TABLE_SIZE; i += 1U << length)
+			t->table[i] = (unsigned short)entry;
 	}
-
-	/* Read the next bit from bitstream to determine path */
-	smk_bs_read_1(bs, bit);
-
-	if (bit)
-	{
-		/* get_bit returned Set, follow Right branch. */
-		return _smk_huff8_lookup(bs, t->u.child[1]);
-	}
-
-	/* follow Left branch */
-	return _smk_huff8_lookup(bs, t->u.child[0]);
+	return 0;
 
 error:
 	return -1;
@@ -132,304 +66,229 @@ error:
 	Entry point for huff8 build. Basically just checks the start/end tags
 	and calls smk_huff8_build_rec recursive function.
 */
-struct smk_huff8_t* _smk_huff8_build(struct smk_bit_t* bs)
+signed char smk_huff8_build(struct smk_bit_t* bs, struct smk_huff8_t* t)
 {
-	struct smk_huff8_t* ret = NULL;
 	char bit;
 
-	/* sanity check */
-	smk_assert(bs);
+	t->nodes = 0;
 
 	/* Smacker huff trees begin with a set-bit. */
 	smk_bs_read_1(bs, bit);
-
 	if (!bit)
 	{
 		/* Got a bit, but it was not 1. In theory, there could be a smk file
 			without this particular tree. */
-		fputs("libsmacker::_smk_huff8_build(bs) - Warning: initial get_bit returned 0\n", stderr);
+		fputs("libsmacker::smk_huff8_build(bs) - Warning: initial get_bit returned 0\n", stderr);
 		goto error;
 	}
 
 	/* Begin parsing the tree data. */
-	smk_huff8_build_rec(bs, ret);
+	if (smk_huff8_build_rec(bs, t, 0, 0) < 0)
+		goto error;
 
 	/* huff trees end with an unset-bit */
 	smk_bs_read_1(bs, bit);
-
 	if (bit)
 	{
-		fputs("libsmacker::_smk_huff8_build(bs) - ERROR: final get_bit returned 1\n", stderr);
+		fputs("libsmacker::smk_huff8_build(bs) - ERROR: final get_bit returned 1\n", stderr);
 		goto error;
 	}
 
-	return ret;
+	return 0;
 
 error:
-	smk_huff8_free(ret);
-	return NULL;
+	return -1;
 }
 
-/* function to recursively delete a huffman tree */
-void smk_huff8_free(struct smk_huff8_t* t)
+int smk_huff8_walk(struct smk_bit_t* bs, const struct smk_huff8_t* t, unsigned int entry)
 {
-	/* Sanity check: do not double-free */
-	smk_assert(t);
+	unsigned int bits = smk_bs_peek(bs) >> SMK_TABLE_BITS;
+	unsigned int left = SMK_PEEK_BITS - SMK_TABLE_BITS;
+	unsigned int node = entry & (SMK_HUFF8_BRANCH - 1);
 
-	/* If this is not a leaf node, free child trees first */
-	if (t->u.child[0])
+	bs->pos += SMK_TABLE_BITS;
+	while ((entry = t->node[node]) & SMK_HUFF8_BRANCH)
 	{
-		smk_huff8_free(t->u.child[0]);
-		smk_huff8_free(t->u.child[1]);
+		if (bs->pos >= bs->size)
+			return -1;
+		if (!left)
+		{
+			bits = smk_bs_peek(bs);
+			left = SMK_PEEK_BITS;
+		}
+		node = (bits & 1) ? (entry & (SMK_HUFF8_BRANCH - 1)) : (node + 1);
+		bits >>= 1;
+		left --;
+		bs->pos ++;
 	}
-
-	/* Safe-delete tree node. */
-	smk_free(t);
-
-error: ;
+	return (int)entry;
 }
 
 /*********************** 16-BIT HUFF-TREE FUNCTIONS ***********************/
-/* safe bigtree build with built-in error jump */
-#define smk_huff16_build_rec(bs,cache,low8,hi8,p) \
-{ \
-	if (!(p = _smk_huff16_build_rec(bs, cache, low8, hi8))) \
-	{ \
-		fprintf(stderr, "libsmacker::smk_huff16_build_rec(" #bs ", " #cache ", " #low8 ", " #hi8 ", " #p ") - ERROR (file: %s, line: %lu)\n", __FILE__, (unsigned long)__LINE__); \
-		goto error; \
-	} \
-}
-/* Recursively builds a Big tree. */
-static struct smk_huff8_t* _smk_huff16_build_rec(struct smk_bit_t* bs, const unsigned short cache[3], const struct smk_huff8_t* low8, const struct smk_huff8_t* hi8)
+/* Reads the subtree whose code so far is code, of length bits. */
+static signed char smk_huff16_build_rec(struct smk_bit_t* bs, struct smk_huff16_t* big, const struct smk_huff8_t* low8, const struct smk_huff8_t* hi8, unsigned int code, unsigned int length)
 {
-	struct smk_huff8_t* ret = NULL;
-
+	unsigned long node;
+	unsigned int i, entry;
+	unsigned int* grown;
 	char bit;
-	short lowval;
+	int low, hi;
 
-	/* sanity check - removed: these cannot be null, because they were checked at smk_huff16_build below */
-	/* smk_assert(bs);
-	smk_assert(cache);
-	smk_assert(low8);
-	smk_assert(hi8); */
-
-	/* Get the first bit */
 	smk_bs_read_1(bs, bit);
 
-	/* Malloc a structure. */
-	smk_malloc(ret, sizeof(struct smk_huff8_t));
+	if (big->nodes >= big->capacity)
+	{
+		big->capacity += big->capacity / 2;
+		grown = realloc(big->node, big->capacity * sizeof(unsigned int));
+		if (!grown)
+		{
+			fputs("libsmacker::smk_huff16_build_rec - ERROR: out of memory\n", stderr);
+			goto error;
+		}
+		big->node = grown;
+	}
+	node = big->nodes ++;
 
 	if (bit)
 	{
-		/* Recursively attempt to build the Left branch. */
-		smk_huff16_build_rec(bs, cache, low8, hi8, ret->u.child[0]);
+		if (length >= SMK_HUFF16_DEPTH)
+		{
+			fputs("libsmacker::smk_huff16_build_rec - ERROR: tree too deep\n", stderr);
+			goto error;
+		}
+		if (length == SMK_TABLE_BITS)
+			big->table[code] = SMK_HUFF16_BRANCH | (unsigned int)node;
 
-		/* Recursively attempt to build the Left branch. */
-		smk_huff16_build_rec(bs, cache, low8, hi8, ret->u.child[1]);
-
-		/* return branch pointer here */
-		return ret;
+		if (smk_huff16_build_rec(bs, big, low8, hi8, code, length + 1) < 0)
+			goto error;
+		big->node[node] = SMK_HUFF16_BRANCH | (unsigned int)big->nodes;
+		return smk_huff16_build_rec(bs, big, low8, hi8, (length < SMK_TABLE_BITS) ? (code | (1U << length)) : code, length + 1);
 	}
 
 	/* Bit unset signifies a Leaf node. */
-	smk_huff8_lookup(bs, low8, lowval);
-	smk_huff8_lookup(bs, hi8, ret->u.leaf.value);
+	low = smk_huff8_lookup(bs, low8);
+	hi = smk_huff8_lookup(bs, hi8);
+	if (low < 0 || hi < 0)
+	{
+		fputs("libsmacker::smk_huff16_build_rec - ERROR: leaf without a value\n", stderr);
+		goto error;
+	}
+	entry = (unsigned int)low | ((unsigned int)hi << 8);
 
-	/* Looks OK: we got low and hi values. Return a new LEAF */
-	/* ret->u.child[0] = NULL; */
-	ret->u.leaf.value = lowval | (ret->u.leaf.value << 8);
+	/* Some Values stand for the cache's positions instead of themselves. */
+	for (i = 0; i < 3; i ++)
+	{
+		if (entry == big->cache[i])
+			break;
+	}
+	entry |= i << SMK_HUFF16_CACHE;
 
-	/* Last: when building the tree, some Values may correspond to cache positions.
-		Identify these values and set the Escape code byte accordingly. */
-	if (ret->u.leaf.value == cache[0])
+	big->node[node] = entry;
+	if (length <= SMK_TABLE_BITS)
 	{
-		ret->u.leaf.escapecode = 0;
+		entry |= length << SMK_HUFF16_LENGTH;
+		for (i = code; i < SMK_TABLE_SIZE; i += 1U << length)
+			big->table[i] = entry;
 	}
-	else if (ret->u.leaf.value == cache[1])
-	{
-		ret->u.leaf.escapecode = 1;
-	}
-	else if (ret->u.leaf.value == cache[2])
-	{
-		ret->u.leaf.escapecode = 2;
-	}
-	else
-	{
-		ret->u.leaf.escapecode = 0xFF;
-	}
-
-	return ret;
+	return 0;
 
 error:
-	smk_huff8_free(ret);
-	return NULL;
+	return -1;
 }
 
 /* Entry point for building a big 16-bit tree. */
-struct smk_huff16_t* _smk_huff16_build(struct smk_bit_t* bs)
+struct smk_huff16_t* smk_huff16_build(struct smk_bit_t* bs)
 {
 	struct smk_huff16_t* big = NULL;
-
-	struct smk_huff8_t* low8 = NULL;
-	struct smk_huff8_t* hi8 = NULL;
-
-	short lowval;
-
+	struct smk_huff8_t* byte8 = NULL;
+	short low, hi;
 	char bit;
 	unsigned char i;
 
-	/* sanity check */
-	smk_assert(bs);
-
 	/* Smacker huff trees begin with a set-bit. */
 	smk_bs_read_1(bs, bit);
-
 	if (!bit)
 	{
 		fputs("libsmacker::smk_huff16_build(bs) - ERROR: initial get_bit returned 0\n", stderr);
 		goto error;
 	}
 
-	/* build low-8-bits tree */
-	smk_huff8_build(bs, low8);
-	/* build hi-8-bits tree */
-	smk_huff8_build(bs, hi8);
+	/* the low-8-bits tree, then the hi-8-bits one */
+	smk_malloc(byte8, 2 * sizeof(struct smk_huff8_t));
+	if (smk_huff8_build(bs, &byte8[0]) < 0 || smk_huff8_build(bs, &byte8[1]) < 0)
+		goto error;
 
 	/* Everything looks OK so far. Time to malloc structure. */
 	smk_malloc(big, sizeof(struct smk_huff16_t));
+	big->capacity = 1024;
+	smk_malloc(big->node, big->capacity * sizeof(unsigned int));
 
 	/* Init the escape code cache. */
 	for (i = 0; i < 3; i ++)
 	{
-		smk_bs_read_8(bs, lowval);
-		smk_bs_read_8(bs, big->cache[i]);
-		big->cache[i] = lowval | (big->cache[i] << 8);
+		smk_bs_read_8(bs, low);
+		smk_bs_read_8(bs, hi);
+		big->cache[i] = (unsigned short)(low | (hi << 8));
 	}
 
 	/* Finally, call recursive function to retrieve the Bigtree. */
-	smk_huff16_build_rec(bs, big->cache, low8, hi8, big->t);
-
-	/* Done with 8-bit hufftrees, free them. */
-	smk_huff8_free(hi8);
-	smk_huff8_free(low8);
+	if (smk_huff16_build_rec(bs, big, &byte8[0], &byte8[1], 0, 0) < 0)
+		goto error;
 
 	/* Check final end tag. */
 	smk_bs_read_1(bs, bit);
-
 	if (bit)
 	{
 		fputs("libsmacker::smk_huff16_build(bs) - ERROR: final get_bit returned 1\n", stderr);
 		goto error;
 	}
 
+	smk_free(byte8);
 	return big;
 
 error:
 	smk_huff16_free(big);
-	smk_huff8_free(hi8);
-	smk_huff8_free(low8);
+	smk_free(byte8);
 	return NULL;
 }
 
-/* Look up a 16-bit value from a bigtree, and move it to the front of the cache.
-	Return -1 on error.
-	Video decoding spends most of its time here, so the walk is a loop which
-	reads the bits itself, with the position in locals, rather than calling
-	_smk_bs_read_1 at each branch. A local change: see README.md. */
-long _smk_huff16_lookup(struct smk_bit_t* bs, struct smk_huff16_t* big)
+unsigned int smk_huff16_walk(struct smk_bit_t* bs, const struct smk_huff16_t* big, unsigned int entry)
 {
-	const struct smk_huff8_t* t;
-	unsigned long byte_num;
-	int bit_num;
-	unsigned short val;
+	unsigned int bits = smk_bs_peek(bs) >> SMK_TABLE_BITS;
+	unsigned int left = SMK_PEEK_BITS - SMK_TABLE_BITS;
+	unsigned int node = entry & ~SMK_HUFF16_BRANCH;
 
-	/* sanity check */
-	smk_assert(bs);
-	smk_assert(big);
-
-	t = big->t;
-	byte_num = bs->byte_num;
-	bit_num = bs->bit_num;
-
-	/* Follow the bits down to a Leaf node */
-	while (t->u.child[0])
+	bs->pos += SMK_TABLE_BITS;
+	while ((entry = big->node[node]) & SMK_HUFF16_BRANCH)
 	{
-		/* don't die when running out of bits, but signal */
-		if (byte_num >= bs->size)
+		if (bs->pos >= bs->size)
+			return SMK_HUFF16_BRANCH;
+		if (!left)
 		{
-			fprintf(stderr, "libsmacker::_smk_huff16_lookup(bs,big): ERROR: bitstream (length=%lu) exhausted.\n", bs->size);
-			goto error;
+			bits = smk_bs_peek(bs);
+			left = SMK_PEEK_BITS;
 		}
-
-		/* Set follows the Right branch, unset the Left: picked by index, not
-			by a jump, which no CPU can predict here. */
-		t = t->u.child[(bs->buffer[byte_num] >> bit_num) & 1];
-
-		/* advance to next bit */
-		bit_num ++;
-
-		/* Out of bits in this byte: next! */
-		if (bit_num > 7)
-		{
-			byte_num ++;
-			bit_num = 0;
-		}
+		node = (bits & 1) ? (entry & ~SMK_HUFF16_BRANCH) : (node + 1);
+		bits >>= 1;
+		left --;
+		bs->pos ++;
 	}
-
-	bs->byte_num = byte_num;
-	bs->bit_num = bit_num;
-
-	if (t->u.leaf.escapecode != 0xFF)
-	{
-		/* Found escape code. Retrieve value from Cache. */
-		val = big->cache[t->u.leaf.escapecode];
-	}
-	else
-	{
-		/* Use value directly. */
-		val = t->u.leaf.value;
-	}
-
-	if (big->cache[0] != val)
-	{
-		/* Update the cache, by moving val to the front of the queue,
-			if it isn't already there. */
-		big->cache[2] = big->cache[1];
-		big->cache[1] = big->cache[0];
-		big->cache[0] = val;
-	}
-
-	return val;
-
-error:
-	return -1;
+	return entry;
 }
 
 /* Resets a Big hufftree cache */
 void smk_huff16_reset(struct smk_huff16_t* big)
 {
-	/* sanity check */
-	smk_assert(big);
-
 	big->cache[0] = 0;
 	big->cache[1] = 0;
 	big->cache[2] = 0;
-
-error: ;
 }
 
 /* delete a (big) huffman tree */
 void smk_huff16_free(struct smk_huff16_t* big)
 {
-	/* Sanity check: do not double-free */
-	smk_assert(big);
- 
-	/* free the subtree */
-	if (big->t)
-		smk_huff8_free(big->t);
-
-	/* free the bigtree */
+	if (!big)
+		return;
+	smk_free(big->node);
 	smk_free(big);
-
-error: ;
-};
+}

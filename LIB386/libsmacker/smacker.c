@@ -55,6 +55,8 @@ struct smk_t
 			/* on-disk mode */
 			smk_io io;
 			unsigned long* chunk_offset;
+			/* room for the largest chunk: each frame's is read here */
+			unsigned char* chunk;
 		} file;
 
 		/* in-memory mode: unprocessed chunks */
@@ -125,6 +127,9 @@ struct smk_t
 		void* buffer;
 		unsigned long	buffer_size;
 	} audio[7];
+
+	/* The Huffman trees of the audio chunk being decoded: each has its own. */
+	struct smk_huff8_t audio_tree[4];
 };
 
 union smk_read_t
@@ -210,7 +215,8 @@ static smk smk_open_generic(const unsigned char m, union smk_read_t fp, unsigned
 	unsigned char* hufftree_chunk = NULL;
 	unsigned long tree_size;
 	/* a bitstream struct */
-	struct smk_bit_t* bs = NULL;
+	struct smk_bit_t bs;
+	unsigned long largest = 0;
 
 	/* safe malloc the structure */
 	smk_malloc(s,sizeof (struct smk_t));
@@ -358,19 +364,22 @@ static smk smk_open_generic(const unsigned char m, union smk_read_t fp, unsigned
 	/* HuffmanTrees
 		We know the sizes already: read and assemble into
 		something actually parse-able at run-time */
-	smk_malloc(hufftree_chunk,tree_size);
+	smk_malloc(hufftree_chunk,tree_size + SMK_BS_PADDING);
 	smk_read(hufftree_chunk,tree_size);
 
 	/* set up a Bitstream */
-	bs = smk_bs_init(hufftree_chunk, tree_size);
+	smk_bs_init(&bs, hufftree_chunk, tree_size);
 	/* create some tables */
 	for (temp_u = 0; temp_u < 4; temp_u ++)
 	{
-		smk_huff16_build(bs,s->video.tree[temp_u]);
+		if (!(s->video.tree[temp_u] = smk_huff16_build(&bs)))
+		{
+			fprintf(stderr,"libsmacker::smk_open_generic - ERROR: video tree %lu is unreadable\n",temp_u);
+			goto error;
+		}
 	}
 
 	/* clean up */
-	smk_free(bs);
 	smk_free(hufftree_chunk);
 
 	/* Go ahead and malloc storage for the video frame */
@@ -386,7 +395,7 @@ static smk smk_open_generic(const unsigned char m, union smk_read_t fp, unsigned
 		smk_malloc(s->source.chunk_data,(s->f + s->ring_frame) * sizeof(unsigned char*));
 		for (temp_u = 0; temp_u < (s->f + s->ring_frame); temp_u ++)
 		{
-			smk_malloc(s->source.chunk_data[temp_u],s->chunk_size[temp_u]);
+			smk_malloc(s->source.chunk_data[temp_u],s->chunk_size[temp_u] + SMK_BS_PADDING);
 			smk_read(s->source.chunk_data[temp_u],s->chunk_size[temp_u]);
 		}
 	}
@@ -404,6 +413,8 @@ static smk smk_open_generic(const unsigned char m, union smk_read_t fp, unsigned
 				goto error;
 			}
 			s->source.file.chunk_offset[temp_u] = (unsigned long)position;
+			if (s->chunk_size[temp_u] > largest)
+				largest = s->chunk_size[temp_u];
 			if (s->chunk_size[temp_u] > LONG_MAX ||
 				fp.io->seek(fp.io->userdata,(long)s->chunk_size[temp_u],SEEK_CUR))
 			{
@@ -411,12 +422,12 @@ static smk smk_open_generic(const unsigned char m, union smk_read_t fp, unsigned
 				goto error;
 			}
 		}
+		smk_malloc(s->source.file.chunk,largest + SMK_BS_PADDING);
 	}
 
 	return s;
 
 error:
-	smk_free(bs);
 	smk_free(hufftree_chunk);
 	smk_close(s);
 	return NULL;
@@ -566,6 +577,7 @@ void smk_close(smk s)
 			s->source.file.io.close(s->source.file.io.userdata);
 		}
 		smk_free(s->source.file.chunk_offset);
+		smk_free(s->source.file.chunk);
 	}
 	else
 	{
@@ -891,26 +903,48 @@ error:
 	return -1;
 }
 
+/* Four pixels of a row at once, the leftmost in the low byte. */
+static inline void smk_put_4(unsigned char* t, unsigned int pixels)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	memcpy(t,&pixels,4);
+#else
+	t[0] = (unsigned char)pixels;
+	t[1] = (unsigned char)(pixels >> 8);
+	t[2] = (unsigned char)(pixels >> 16);
+	t[3] = (unsigned char)(pixels >> 24);
+#endif
+}
+
+/* The last two pixels of a cut-off picture, when its data ends between the
+	halves of a row. */
+static void smk_put_right_half(unsigned char* t, int unpack)
+{
+	if (unpack >= 0)
+	{
+		t[2] = (unsigned char)unpack;
+		t[3] = (unsigned char)(unpack >> 8);
+	}
+}
+
 static char smk_render_video(struct smk_video_t* s, unsigned char* p, unsigned int size)
 {
-	unsigned char* t = s->frame;
-	unsigned char s1,s2;
-	unsigned short temp;
-	unsigned long i,j,k, row, col,skip;
+	unsigned char* t;
+	unsigned long k, row, col, count;
+	const unsigned long w = s->w;
 
 	/* used for video decoding */
-	struct smk_bit_t* bs = NULL;
+	struct smk_bit_t bs;
 
 	/* results from a tree lookup */
-	long unpack;
+	int unpack, unpack2;
 
 	/* unpack, broken into pieces */
 	unsigned char type;
-	unsigned char blocklen;
-	unsigned char typedata;
+	unsigned int s1, s2;
 	char bit;
 
-	const unsigned short sizetable[64] = {
+	static const unsigned short sizetable[64] = {
 		1,	 2,	3,	4,	5,	6,	7,	8,
 		9,	10,	11,	12,	13,	14,	15,	16,
 		17,	18,	19,	20,	21,	22,	23,	24,
@@ -920,17 +954,20 @@ static char smk_render_video(struct smk_video_t* s, unsigned char* p, unsigned i
 		49,	50,	51,	52,	53,	54,	55,	56,
 		57,	58,	59,	128,	256,	512,	1024,	2048
 	};
-
-	/* sanity check */
-	smk_assert(s);
-	smk_assert(p);
+	/* the pixels a row of a two-color block takes from its first color, by the
+		row's four bits */
+	static const unsigned int rowmask[16] = {
+		0x00000000, 0x000000FF, 0x0000FF00, 0x0000FFFF,
+		0x00FF0000, 0x00FF00FF, 0x00FFFF00, 0x00FFFFFF,
+		0xFF000000, 0xFF0000FF, 0xFF00FF00, 0xFF00FFFF,
+		0xFFFF0000, 0xFFFF00FF, 0xFFFFFF00, 0xFFFFFFFF
+	};
 
 	row = 0;
 	col = 0;
 
 	/* Set up a bitstream for video unpacking */
-	/* We could check the return code but it will only fail if p is null and we already verified that. */
-	bs = smk_bs_init (p, size);
+	smk_bs_init (&bs, p, size);
 
 	/* Reset the cache on all bigtrees */
 	smk_huff16_reset(s->tree[0]);
@@ -940,21 +977,22 @@ static char smk_render_video(struct smk_video_t* s, unsigned char* p, unsigned i
 
 	while ( row < s->h )
 	{
-		smk_huff16_lookup(bs,s->tree[SMK_TREE_TYPE],unpack);
+		if ((unpack = smk_huff16_lookup(&bs,s->tree[SMK_TREE_TYPE])) < 0)
+			goto error;
 
 		type = ((unpack & 0x0003));
-		blocklen = ((unpack & 0x00FC) >> 2);
-		typedata = ((unpack & 0xFF00) >> 8);
+		count = sizetable[(unpack & 0x00FC) >> 2];
+		s1 = ((unpack & 0xFF00) >> 8) * 0x01010101U;
 
 		/* support for v4 full-blocks */
 		if (type == 1 && s->v == '4')
 		{
-			smk_bs_read_1(bs, bit);
+			smk_bs_read_1(&bs, bit);
 			if (bit)
 			{
 				type = 4;
 			} else {
-				smk_bs_read_1(bs, bit);
+				smk_bs_read_1(&bs, bit);
 				if (bit)
 				{
 					type = 5;
@@ -962,101 +1000,80 @@ static char smk_render_video(struct smk_video_t* s, unsigned char* p, unsigned i
 			}
 		}
 
-		for (j = 0; (j < sizetable[blocklen]) && (row < s->h); j ++)
+		for (; count && (row < s->h); count --)
 		{
-			skip = (row * s->w) + col;
+			t = s->frame + (row * w) + col;
 			switch(type)
 			{
-				case 0:
-					smk_huff16_lookup(bs,s->tree[SMK_TREE_MCLR],unpack);
-					s1 = (unpack & 0xFF00) >> 8;
-					s2 = (unpack & 0x00FF);
-					smk_huff16_lookup(bs,s->tree[SMK_TREE_MMAP],unpack);
-
-					temp = 0x01;
+				case 0: /* TWO-COLOR BLOCK */
+					unpack = smk_huff16_lookup(&bs,s->tree[SMK_TREE_MCLR]);
+					unpack2 = smk_huff16_lookup(&bs,s->tree[SMK_TREE_MMAP]);
+					if ((unpack | unpack2) < 0)
+						goto error;
+					s2 = (unpack & 0x00FF) * 0x01010101U;
+					s1 = s2 ^ ((((unsigned int)unpack & 0xFF00) >> 8) * 0x01010101U);
 					for (k = 0; k < 4; k ++)
 					{
-						for (i = 0; i < 4; i ++)
-						{
-							if (unpack & temp)
-							{
-								t[skip + i] = s1;
-							}
-							else
-							{
-								t[skip + i] = s2;
-							}
-							temp = temp << 1;
-						}
-						skip += s->w;
+						smk_put_4(t, s2 ^ (s1 & rowmask[unpack2 & 15]));
+						unpack2 >>= 4;
+						t += w;
 					}
 					break;
 
 				case 1: /* FULL BLOCK */
 					for (k = 0; k < 4; k ++)
 					{
-						smk_huff16_lookup(bs,s->tree[SMK_TREE_FULL],unpack);
-						t[skip + 3] = ((unpack & 0xFF00) >> 8);
-						t[skip + 2] = (unpack & 0x00FF);
-						smk_huff16_lookup(bs,s->tree[SMK_TREE_FULL],unpack);
-						t[skip + 1] = ((unpack & 0xFF00) >> 8);
-						t[skip] = (unpack & 0x00FF);
-						skip += s->w;
+						unpack = smk_huff16_lookup(&bs,s->tree[SMK_TREE_FULL]);
+						unpack2 = smk_huff16_lookup(&bs,s->tree[SMK_TREE_FULL]);
+						if ((unpack | unpack2) < 0)
+						{
+							smk_put_right_half(t,unpack);
+							goto error;
+						}
+						smk_put_4(t, (unsigned int)unpack2 | ((unsigned int)unpack << 16));
+						t += w;
 					}
 					break;
-				case 2: /* VOID BLOCK */
-					/* break;
-					if (s->frame)
-					{
-						memcpy(&t[skip], &s->frame[skip], 4);
-						skip += s->w;
-						memcpy(&t[skip], &s->frame[skip], 4);
-						skip += s->w;
-						memcpy(&t[skip], &s->frame[skip], 4);
-						skip += s->w;
-						memcpy(&t[skip], &s->frame[skip], 4);
-					} */
+				case 2: /* VOID BLOCK: the last frame's stays */
 					break;
 				case 3: /* SOLID BLOCK */
-					memset(&t[skip],typedata,4);
-					skip += s->w;
-					memset(&t[skip],typedata,4);
-					skip += s->w;
-					memset(&t[skip],typedata,4);
-					skip += s->w;
-					memset(&t[skip],typedata,4);
+					for (k = 0; k < 4; k ++)
+					{
+						smk_put_4(t, s1);
+						t += w;
+					}
 					break;
 				case 4: /* V4 DOUBLE BLOCK */
 					for (k = 0; k < 2; k ++)
 					{
-						smk_huff16_lookup(bs,s->tree[SMK_TREE_FULL],unpack);
-						for (i = 0; i < 2; i ++)
-						{
-							memset(&t[skip + 2],(unpack & 0xFF00) >> 8,2);
-							memset(&t[skip],(unpack & 0x00FF),2);
-							skip += s->w;
-						}
+						if ((unpack = smk_huff16_lookup(&bs,s->tree[SMK_TREE_FULL])) < 0)
+							goto error;
+						s1 = ((unpack & 0x00FF) * 0x0101U) | ((((unsigned int)unpack & 0xFF00) >> 8) * 0x01010000U);
+						smk_put_4(t, s1);
+						smk_put_4(t + w, s1);
+						t += (w << 1);
 					}
 					break;
 				case 5: /* V4 HALF BLOCK */
 					for (k = 0; k < 2; k ++)
 					{
-						smk_huff16_lookup(bs,s->tree[SMK_TREE_FULL],unpack);
-						t[skip + 3] = ((unpack & 0xFF00) >> 8);
-						t[skip + 2] = (unpack & 0x00FF);
-						t[skip + s->w + 3] = ((unpack & 0xFF00) >> 8);
-						t[skip + s->w + 2] = (unpack & 0x00FF);
-						smk_huff16_lookup(bs,s->tree[SMK_TREE_FULL],unpack);
-						t[skip + 1] = ((unpack & 0xFF00) >> 8);
-						t[skip] = (unpack & 0x00FF);
-						t[skip + s->w + 1] = ((unpack & 0xFF00) >> 8);
-						t[skip + s->w] = (unpack & 0x00FF);
-						skip += (s->w << 1);
+						unpack = smk_huff16_lookup(&bs,s->tree[SMK_TREE_FULL]);
+						unpack2 = smk_huff16_lookup(&bs,s->tree[SMK_TREE_FULL]);
+						if ((unpack | unpack2) < 0)
+						{
+							smk_put_right_half(t,unpack);
+							smk_put_right_half(t + w,unpack);
+							goto error;
+						}
+						s1 = (unsigned int)unpack2 | ((unsigned int)unpack << 16);
+						smk_put_4(t, s1);
+						smk_put_4(t + w, s1);
+						t += (w << 1);
 					}
 					break;
 			}
 			col += 4;
-			if (col >= s->w)
+			if (col >= w)
 			{
 				col = 0;
 				row += 4;
@@ -1064,31 +1081,52 @@ static char smk_render_video(struct smk_video_t* s, unsigned char* p, unsigned i
 		}
 	}
 
-	smk_free(bs);
-
 	return 0;
 
 error:
-	smk_free(bs);
+	fputs("libsmacker::smk_render_video - ERROR: ran out of data\n",stderr);
 	return -1;
 }
 
-/* Decompress audio track i. */
-static char smk_render_audio(struct smk_audio_t* s, unsigned char* p, unsigned long size)
+/* One 16-bit difference: its low byte from t[0], its high one from t[1].
+	Returns -1 on error. */
+static inline int smk_audio_delta16(struct smk_bit_t* bs, const struct smk_huff8_t* t)
 {
-	unsigned int j,k;
+	/* Two codes short enough for the tables always fit in one peek. */
+	const unsigned int bits = smk_bs_peek(bs);
+	const unsigned int low = t[0].table[bits & (SMK_TABLE_SIZE - 1)];
+	unsigned int hi;
+	int lowval, hival;
+
+	if (!(low & SMK_HUFF8_BRANCH))
+	{
+		hi = t[1].table[(bits >> (low >> SMK_HUFF8_LENGTH)) & (SMK_TABLE_SIZE - 1)];
+		if (!(hi & SMK_HUFF8_BRANCH))
+		{
+			bs->pos += (low >> SMK_HUFF8_LENGTH) + (hi >> SMK_HUFF8_LENGTH);
+			if (bs->pos > bs->size)
+				return -1;
+			return (int)((low & 0xFF) | ((hi & 0xFF) << 8));
+		}
+	}
+
+	lowval = smk_huff8_lookup(bs,&t[0]);
+	hival = smk_huff8_lookup(bs,&t[1]);
+	return ((lowval | hival) < 0) ? -1 : (lowval | (hival << 8));
+}
+
+/* Decompress audio track i. */
+static char smk_render_audio(struct smk_audio_t* s, struct smk_huff8_t tree[4], unsigned char* p, unsigned long size)
+{
 	unsigned char* t = s->buffer;
-	struct smk_bit_t* bs = NULL;
-
+	short* t16 = s->buffer;
+	struct smk_bit_t bs;
+	unsigned long j, count;
+	unsigned int c;
+	const unsigned int channels = s->channels;
+	short last[2], value;
+	int unpack;
 	char bit;
-	short unpack, unpack2;
-
-	/* used for audio decoding */
-	struct smk_huff8_t* aud_tree[4] = {NULL,NULL,NULL,NULL};
-
-	/* sanity check */
-	smk_assert(s);
-	smk_assert(p);
 
 	if (!s->compress)
 	{
@@ -1111,15 +1149,21 @@ static char smk_render_audio(struct smk_audio_t* s, unsigned char* p, unsigned l
 						((unsigned int) p[2] << 16) |
 						((unsigned int) p[1] << 8) |
 						((unsigned int) p[0]);
+		if (s->buffer_size > (unsigned long)s->max_buffer)
+		{
+			fputs("libsmacker::smk_render_audio() - ERROR: more sound than the file announced.\n",stderr);
+			s->buffer_size = 0;
+			goto error;
+		}
 
 		p += 4;
 		size -= 4;
 
 		/* Compressed audio: must unpack here */
 		/*  Set up a bitstream */
-		bs = smk_bs_init (p, size);
+		smk_bs_init (&bs, p, size);
 
-		smk_bs_read_1(bs,bit);
+		smk_bs_read_1(&bs,bit);
 
 		if (!bit)
 		{
@@ -1127,128 +1171,83 @@ static char smk_render_audio(struct smk_audio_t* s, unsigned char* p, unsigned l
 			goto error;
 		}
 
-		smk_bs_read_1(bs,bit);
+		smk_bs_read_1(&bs,bit);
 		if (s->channels != (bit == 1 ? 2 : 1))
 		{
 			fputs("libsmacker::smk_render - ERROR: mono/stereo mismatch\n",stderr);
 		}
-		smk_bs_read_1(bs,bit);
+		smk_bs_read_1(&bs,bit);
 		if (s->bitdepth != (bit == 1 ? 16 : 8))
 		{
 			fputs("libsmacker::smk_render - ERROR: 8-/16-bit mismatch\n",stderr);
 		}
 
-		/* build the trees */
-		smk_huff8_build(bs,aud_tree[0]);
-		j = 1;
-		k = 1;
-		if (s->bitdepth == 16)
+		/* build the trees: low and high byte of each channel, or its one byte */
+		for (c = 0; c < channels; c ++)
 		{
-			smk_huff8_build(bs,aud_tree[1]);
-			k = 2;
-		}
-		if (s->channels == 2)
-		{
-			smk_huff8_build(bs,aud_tree[2]);
-			j = 2;
-			k = 2;
-			if (s->bitdepth == 16)
-			{
-				smk_huff8_build(bs,aud_tree[3]);
-				k = 4;
-			}
+			if (smk_huff8_build(&bs,&tree[c * 2]) < 0)
+				goto error;
+			if (s->bitdepth == 16 && smk_huff8_build(&bs,&tree[c * 2 + 1]) < 0)
+				goto error;
 		}
 
-		/* read initial sound level */
-		if (s->channels == 2)
+		/* read initial sound level, the right channel's first */
+		last[0] = last[1] = 0;
+		for (c = channels; c -- > 0; )
 		{
-			smk_bs_read_8(bs,unpack);
+			smk_bs_read_8(&bs,last[c]);
 			if (s->bitdepth == 16)
 			{
-				smk_bs_read_8(bs,((short*)t)[1])
-				((short*)t)[1] |= (unpack << 8);
+				smk_bs_read_8(&bs,value);
+				last[c] = (short)((last[c] << 8) | value);
+				t16[c] = last[c];
 			}
 			else
 			{
-				((unsigned char*)t)[1] = (unsigned char)unpack;
+				t[c] = (unsigned char)last[c];
 			}
-		}
-		smk_bs_read_8(bs,unpack);
-		if (s->bitdepth == 16)
-		{
-				smk_bs_read_8(bs,((short*)t)[0])
-				((short*)t)[0] |= (unpack << 8);
-		}
-		else
-		{
-			((unsigned char*)t)[0] = (unsigned char)unpack;
 		}
 
 		/* All set: let's read some DATA! */
-		while (k < s->buffer_size)
+		if (s->bitdepth == 16)
 		{
-			if (s->bitdepth == 8)
+			count = s->buffer_size / 2;
+			if (channels == 2)
 			{
-				smk_huff8_lookup(bs,aud_tree[0],unpack);
-				((unsigned char*)t)[j] = (char)unpack + ((unsigned char*)t)[j - s->channels];
-				j ++;
-				k++;
+				for (j = 2; j + 1 < count; j += 2)
+				{
+					if ((unpack = smk_audio_delta16(&bs,&tree[0])) < 0)
+						goto error;
+					t16[j] = last[0] = (short)(last[0] + unpack);
+					if ((unpack = smk_audio_delta16(&bs,&tree[2])) < 0)
+						goto error;
+					t16[j + 1] = last[1] = (short)(last[1] + unpack);
+				}
 			}
 			else
 			{
-				smk_huff8_lookup(bs,aud_tree[0],unpack);
-				smk_huff8_lookup(bs,aud_tree[1],unpack2);
-				((short*)t)[j] = (short) ( unpack | (unpack2 << 8) ) + ((short*)t)[j - s->channels];
-				j ++;
-				k+=2;
-			}
-			if (s->channels == 2)
-			{
-				if (s->bitdepth == 8)
+				for (j = 1; j < count; j ++)
 				{
-					smk_huff8_lookup(bs,aud_tree[2],unpack);
-					((unsigned char*)t)[j] = (char)unpack + ((unsigned char*)t)[j - 2];
-					j ++;
-					k++;
-				}
-				else
-				{
-					smk_huff8_lookup(bs,aud_tree[2],unpack);
-					smk_huff8_lookup(bs,aud_tree[3],unpack2);
-					((short*)t)[j] = (short) ( unpack | (unpack2 << 8) ) + ((short*)t)[j - 2];
-					j ++;
-					k+=2;
+					if ((unpack = smk_audio_delta16(&bs,&tree[0])) < 0)
+						goto error;
+					t16[j] = last[0] = (short)(last[0] + unpack);
 				}
 			}
 		}
-
-		/* All done with the trees, free them. */
-		for (j = 0; j < 4; j ++)
+		else
 		{
-			if (aud_tree[j])
+			for (j = channels; j < s->buffer_size; j ++)
 			{
-				smk_huff8_free(aud_tree[j]);
+				if ((unpack = smk_huff8_lookup(&bs,&tree[(j % channels) * 2])) < 0)
+					goto error;
+				t[j] = (unsigned char)(unpack + t[j - channels]);
 			}
 		}
-
-		/* free bitstream */
-		smk_free(bs);
 	}
 
 	return 0;
 
 error:
-	/* All done with the trees, free them. */
-	for (j = 0; j < 4; j ++)
-	{
-		if (aud_tree[j])
-		{
-			smk_huff8_free(aud_tree[j]);
-		}
-	}
-
-	smk_free(bs);
-
 	return -1;
 }
 
@@ -1279,8 +1278,7 @@ static signed char smk_render(smk s)
 			goto error;
 		}
 
-		/* In disk-streaming mode: make way for our incoming chunk buffer */
-		smk_malloc(buffer, i);
+		buffer = s->source.file.chunk;
 
 		/* Read into buffer */
 		if ( smk_read_stream(buffer,s->chunk_size[s->cur_frame],&s->source.file.io) < 0)
@@ -1315,6 +1313,11 @@ static signed char smk_render(smk s)
 		/* Byte 1 in block, times 4, tells how many
 			subsequent bytes are present */
 		size = 4 * (*p);
+		if (!size || size > i)
+		{
+			fprintf(stderr,"libsmacker::smk_render(s) - ERROR: frame %lu: palette rec larger than the frame.\n",s->cur_frame);
+			goto error;
+		}
 
 		/* If video rendering enabled, kick this off for decode. */
 		if (s->video.enable)
@@ -1343,11 +1346,16 @@ static signed char smk_render(smk s)
 					((unsigned int) p[2] << 16) |
 					((unsigned int) p[1] << 8) |
 					((unsigned int) p[0]));
+			if (size < 4 || size > i)
+			{
+				fprintf(stderr,"libsmacker::smk_render(s) - ERROR: frame %lu: audio[%u] rec larger than the frame.\n",s->cur_frame,track);
+				goto error;
+			}
 
 			/* If audio rendering enabled, kick this off for decode. */
 			if (s->audio[track].enable)
 			{
-				smk_render_audio(&s->audio[track],p + 4,size - 4);
+				smk_render_audio(&s->audio[track],s->audio_tree,p + 4,size - 4);
 			}
 			p += size;
 			i -= size;
@@ -1364,21 +1372,9 @@ static signed char smk_render(smk s)
 		smk_render_video(&(s->video), p,i);
 	}
 
-	if (s->mode == SMK_MODE_DISK)
-	{
-		/* Remember that buffer we allocated?  Trash it */
-		smk_free(buffer);
-	}
-
 	return 0;
 
 error:
-	if (s->mode == SMK_MODE_DISK)
-	{
-		/* Remember that buffer we allocated?  Trash it */
-		smk_free(buffer);
-	}
-
 	return -1;
 }
 

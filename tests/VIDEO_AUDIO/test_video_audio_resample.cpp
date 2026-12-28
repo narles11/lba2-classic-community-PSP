@@ -51,6 +51,27 @@ static void test_resample_upsample_16bit(void) {
     ASSERT_EQ_INT(2000, mix[3]);
 }
 
+/* Twice the samples takes a path in whole numbers: the same as interpolating. */
+static void test_resample_double_16bit_matches_interpolation(void) {
+    const int count = 64;
+    short src[count], mix[count * 2];
+    for (int i = 0; i < count; i++) {
+        src[i] = (short)((i * 7919 * 31) % 65536 - 32768);
+        mix[i * 2] = mix[i * 2 + 1] = (short)(i * 300 - 9000);
+    }
+    ResampleAndAddToMix(11025, 22050, src, sizeof(src), mix, count * 2, 1);
+    for (int k = 0; k < count * 2; k++) {
+        const int at = k / 2, next = at + 1 < count ? at + 1 : at;
+        const double frac = k * 0.5 - at;
+        int expected = (int)((1.0 - frac) * src[at] + frac * src[next]) + at * 300 - 9000;
+        if (expected > 32767)
+            expected = 32767;
+        if (expected < -32768)
+            expected = -32768;
+        ASSERT_EQ_INT(expected, mix[k]);
+    }
+}
+
 static void test_resample_zero_input_noop(void) {
     short mix[4] = {42, 42, 42, 42};
     ResampleAndAddToMix(22050, 22050, (const void *)"", 0, mix, 4, 1);
@@ -100,6 +121,7 @@ int main(void) {
     RUN_TEST(test_resample_same_rate_8bit);
     RUN_TEST(test_resample_8bit_clip);
     RUN_TEST(test_resample_upsample_16bit);
+    RUN_TEST(test_resample_double_16bit_matches_interpolation);
     RUN_TEST(test_resample_zero_input_noop);
     RUN_TEST(test_resample_zero_rate_noop);
     RUN_TEST(test_effective_rate_track1_mono_22050);

@@ -15,60 +15,28 @@
 #include "smk_malloc.h"
 
 /* BITSTREAM Functions */
-struct smk_bit_t* smk_bs_init(const unsigned char* b, const unsigned long size)
+void smk_bs_init(struct smk_bit_t* bs, const unsigned char* b, const unsigned long size)
 {
-	struct smk_bit_t* ret = NULL;
-
-	/* sanity check */
-	smk_assert(b);
-
-	/* allocate a bitstream struct */
-	smk_malloc(ret, sizeof(struct smk_bit_t));
-
-	/* set up the pointer to bitstream, and the size counter */
-	ret->buffer = b;
-	ret->size = size;
-
-	/* point to initial byte: note, smk_malloc already sets these to 0 */
-	/* ret->byte_num = 0;
-	ret->bit_num = 0; */
-
-	/* return ret or NULL if error : ) */
-error:
-	return ret;
+	bs->buffer = b;
+	bs->size = size * 8;
+	bs->pos = 0;
 }
 
 /* Reads a bit
 	Returns -1 if error encountered */
-char _smk_bs_read_1(struct smk_bit_t* bs)
+signed char _smk_bs_read_1(struct smk_bit_t* bs)
 {
-	unsigned char ret = -1;
-
-	/* sanity check */
-	smk_assert(bs);
+	signed char ret;
 
 	/* don't die when running out of bits, but signal */
-	if (bs->byte_num >= bs->size)
+	if (bs->pos >= bs->size)
 	{
-		fprintf(stderr, "libsmacker::_smk_bs_read_1(bs): ERROR: bitstream (length=%lu) exhausted.\n", bs->size);
-		goto error;
+		fprintf(stderr, "libsmacker::_smk_bs_read_1(bs): ERROR: bitstream (length=%lu) exhausted.\n", bs->size / 8);
+		return -1;
 	}
 
-	/* get next bit and return */
-	ret = (((bs->buffer[bs->byte_num]) & (1 << bs->bit_num)) != 0);
-
-	/* advance to next bit */
-	bs->bit_num ++;
-
-	/* Out of bits in this byte: next! */
-	if (bs->bit_num > 7)
-	{
-		bs->byte_num ++;
-		bs->bit_num = 0;
-	}
-
-	/* return ret, or (default) -1 if error */
-error:
+	ret = (signed char)(smk_bs_peek(bs) & 1);
+	bs->pos ++;
 	return ret;
 }
 
@@ -76,30 +44,16 @@ error:
 	Returns -1 if error. */
 short _smk_bs_read_8(struct smk_bit_t* bs)
 {
-	unsigned char ret = -1;
-
-	/* sanity check */
-	smk_assert(bs);
+	short ret;
 
 	/* don't die when running out of bits, but signal */
-	if (bs->byte_num + (bs->bit_num > 0) >= bs->size)
+	if (bs->pos + 8 > bs->size)
 	{
-		fprintf(stderr, "libsmacker::_smk_bs_read_8(bs): ERROR: bitstream (length=%lu) exhausted.\n", bs->size);
-		goto error;
+		fprintf(stderr, "libsmacker::_smk_bs_read_8(bs): ERROR: bitstream (length=%lu) exhausted.\n", bs->size / 8);
+		return -1;
 	}
 
-	if (bs->bit_num)
-	{
-		/* unaligned read */
-		ret = bs->buffer[bs->byte_num] >> bs->bit_num;
-		bs->byte_num ++;
-		ret |= (bs->buffer[bs->byte_num] << (8 - bs->bit_num));
-	} else {
-		/* aligned read */
-		ret = bs->buffer[bs->byte_num ++];
-	}
-
-	/* return ret, or (default) -1 if error */
-error:
+	ret = (short)(smk_bs_peek(bs) & 0xFF);
+	bs->pos += 8;
 	return ret;
 }
